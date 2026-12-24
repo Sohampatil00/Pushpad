@@ -198,6 +198,8 @@ The user-data script starts the Compose stack and logs in to ECR. Review the gen
 terraform destroy
 ```
 
+For the complete AWS provisioning, DNS, TLS, and GitHub smoke-test procedure, see [`aws-runbook.md`](aws-runbook.md).
+
 ## 3.2 Kubernetes adapter status
 
 The worker now selects the Kubernetes runtime with `RUNTIME=kubernetes`. It creates a Kaniko Job that clones a public GitHub repository at the exact commit, pushes the image to `KUBERNETES_REGISTRY`, then applies an application Deployment and Service. Build output is collected through `kubectl logs --follow`; the worker waits for both the build Job and application Deployment before promotion.
