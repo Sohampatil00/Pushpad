@@ -2,9 +2,13 @@ package auth
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -19,8 +23,8 @@ type Service struct {
 	Provider github.OAuthClient
 	mu       sync.Mutex
 	states   map[string]time.Time
-	sessions map[string]Session
 	users    store.Repository
+	key      []byte
 }
 
 type Session struct {
@@ -30,7 +34,16 @@ type Session struct {
 }
 
 func New(provider github.OAuthClient, users store.Repository) *Service {
-	return &Service{Provider: provider, states: make(map[string]time.Time), sessions: make(map[string]Session), users: users}
+	return NewWithEncryptionKey(provider, users, "")
+}
+
+func NewWithEncryptionKey(provider github.OAuthClient, users store.Repository, secret string) *Service {
+	var key []byte
+	if secret != "" {
+		sum := sha256.Sum256([]byte(secret))
+		key = sum[:]
+	}
+	return &Service{Provider: provider, states: make(map[string]time.Time), users: users, key: key}
 }
 
 func (s *Service) Begin() (string, string, error) {
@@ -68,9 +81,17 @@ func (s *Service) Complete(ctx context.Context, state, code string) (string, git
 	if err != nil {
 		return "", github.User{}, err
 	}
-	s.mu.Lock()
-	s.sessions[sessionToken] = Session{UserID: storedUser.ID, GitHubToken: token, ExpiresAt: time.Now().Add(24 * time.Hour)}
-	s.mu.Unlock()
+	ciphertext, err := s.encrypt(token)
+	if err != nil {
+		return "", github.User{}, err
+	}
+	if err := s.users.UpsertOAuthToken(ctx, storedUser.ID, ciphertext); err != nil {
+		return "", github.User{}, err
+	}
+	expiresAt := time.Now().Add(24 * time.Hour)
+	if err := s.users.CreateSession(ctx, storedUser.ID, hashToken(sessionToken), expiresAt); err != nil {
+		return "", github.User{}, err
+	}
 	return sessionToken, user, nil
 }
 
@@ -79,23 +100,26 @@ func (s *Service) SessionFromRequest(r *http.Request) (Session, bool) {
 	if err != nil {
 		return Session{}, false
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	session, ok := s.sessions[cookie.Value]
-	if !ok || time.Now().After(session.ExpiresAt) {
-		delete(s.sessions, cookie.Value)
+	record, err := s.users.GetSession(context.Background(), hashToken(cookie.Value))
+	if err != nil {
 		return Session{}, false
 	}
-	return session, true
+	ciphertext, err := s.users.GetOAuthToken(context.Background(), record.UserID)
+	if err != nil {
+		return Session{}, false
+	}
+	token, err := s.decrypt(ciphertext)
+	if err != nil {
+		return Session{}, false
+	}
+	return Session{UserID: record.UserID, GitHubToken: token, ExpiresAt: record.ExpiresAt}, true
 }
 
 func (s *Service) HasSession(r *http.Request) bool { _, ok := s.SessionFromRequest(r); return ok }
 
 func (s *Service) Logout(r *http.Request) {
 	if cookie, err := r.Cookie(SessionCookie); err == nil {
-		s.mu.Lock()
-		delete(s.sessions, cookie.Value)
-		s.mu.Unlock()
+		_ = s.users.DeleteSession(context.Background(), hashToken(cookie.Value))
 	}
 }
 
@@ -122,4 +146,51 @@ func randomToken(size int) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(data), nil
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Service) encrypt(value string) ([]byte, error) {
+	if len(s.key) == 0 {
+		return []byte(value), nil
+	}
+	block, err := aes.NewCipher(s.key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return gcm.Seal(nonce, nonce, []byte(value), nil), nil
+}
+
+func (s *Service) decrypt(value []byte) (string, error) {
+	if len(s.key) == 0 {
+		return string(value), nil
+	}
+	block, err := aes.NewCipher(s.key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	if len(value) < gcm.NonceSize() {
+		return "", fmt.Errorf("invalid encrypted token")
+	}
+	nonce, ciphertext := value[:gcm.NonceSize()], value[gcm.NonceSize():]
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+	if err != nil {
+		return "", fmt.Errorf("decrypt OAuth token: %w", err)
+	}
+	return string(plaintext), nil
 }

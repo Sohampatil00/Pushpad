@@ -32,10 +32,12 @@ type Store struct {
 	logs        map[string][]Log
 	metrics     map[string][]Metric
 	events      map[string]struct{}
+	oauthTokens map[string][]byte
+	sessions    map[string]SessionRecord
 }
 
 func New() *Store {
-	return &Store{projects: make(map[string]Project), users: make(map[int64]User), deployments: make(map[string]Deployment), jobs: make(map[string]Job), logs: make(map[string][]Log), metrics: make(map[string][]Metric), events: make(map[string]struct{})}
+	return &Store{projects: make(map[string]Project), users: make(map[int64]User), deployments: make(map[string]Deployment), jobs: make(map[string]Job), logs: make(map[string][]Log), metrics: make(map[string][]Metric), events: make(map[string]struct{}), oauthTokens: make(map[string][]byte), sessions: make(map[string]SessionRecord)}
 }
 
 // Open currently returns the local store. The database URL is accepted now so
@@ -63,6 +65,47 @@ func (s *Store) UpsertGitHubUser(_ context.Context, githubUserID int64, login, a
 	user.Login, user.AvatarURL = login, avatarURL
 	s.users[githubUserID] = user
 	return user, nil
+}
+
+func (s *Store) UpsertOAuthToken(_ context.Context, userID string, ciphertext []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.oauthTokens[userID] = append([]byte(nil), ciphertext...)
+	return nil
+}
+
+func (s *Store) GetOAuthToken(_ context.Context, userID string) ([]byte, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	token, ok := s.oauthTokens[userID]
+	if !ok {
+		return nil, errors.New("oauth token not found")
+	}
+	return append([]byte(nil), token...), nil
+}
+
+func (s *Store) CreateSession(_ context.Context, userID, tokenHash string, expiresAt time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions[tokenHash] = SessionRecord{UserID: userID, TokenHash: tokenHash, ExpiresAt: expiresAt}
+	return nil
+}
+
+func (s *Store) GetSession(_ context.Context, tokenHash string) (SessionRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	session, ok := s.sessions[tokenHash]
+	if !ok || time.Now().After(session.ExpiresAt) {
+		return SessionRecord{}, errors.New("session not found")
+	}
+	return session, nil
+}
+
+func (s *Store) DeleteSession(_ context.Context, tokenHash string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sessions, tokenHash)
+	return nil
 }
 
 func (s *Store) CreateProject(_ context.Context, ownerID, baseDomain, name string, repositoryID int64, repositoryFullName, branch, healthPath string) (Project, error) {

@@ -49,10 +49,14 @@ func main() {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
+	if err := repository.Migrate(ctx, "migrations/004_auth_sessions.sql"); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
 
 	var authService *auth.Service
 	if cfg.GitHubClientID != "" && cfg.GitHubClientSecret != "" {
-		authService = auth.New(github.NewHTTPClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.GitHubCallbackURL), repository)
+		authService = auth.NewWithEncryptionKey(github.NewHTTPClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.GitHubCallbackURL), repository, cfg.EncryptionKey)
 	}
 	server := &http.Server{Addr: cfg.HTTPAddr, Handler: (&httpapi.Server{Store: repository, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain, Logger: logger, Auth: authService, WebhookBaseURL: cfg.GitHubWebhookBaseURL}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {

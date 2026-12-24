@@ -46,6 +46,39 @@ func (s *PostgresStore) UpsertGitHubUser(ctx context.Context, githubUserID int64
 	return user, err
 }
 
+func (s *PostgresStore) UpsertOAuthToken(ctx context.Context, userID string, ciphertext []byte) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO oauth_accounts (user_id,provider,access_token_ciphertext) VALUES ($1,'github',$2) ON CONFLICT (user_id,provider) DO UPDATE SET access_token_ciphertext=EXCLUDED.access_token_ciphertext`, userID, ciphertext)
+	return err
+}
+
+func (s *PostgresStore) GetOAuthToken(ctx context.Context, userID string) ([]byte, error) {
+	var ciphertext []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT access_token_ciphertext FROM oauth_accounts WHERE user_id=$1 AND provider='github'`, userID).Scan(&ciphertext)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return ciphertext, err
+}
+
+func (s *PostgresStore) CreateSession(ctx context.Context, userID, tokenHash string, expiresAt time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO sessions (token_hash,user_id,expires_at) VALUES ($1,$2,$3)`, tokenHash, userID, expiresAt)
+	return err
+}
+
+func (s *PostgresStore) GetSession(ctx context.Context, tokenHash string) (SessionRecord, error) {
+	var session SessionRecord
+	err := s.DB.QueryRowContext(ctx, `SELECT token_hash,user_id,expires_at FROM sessions WHERE token_hash=$1 AND expires_at > now()`, tokenHash).Scan(&session.TokenHash, &session.UserID, &session.ExpiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SessionRecord{}, ErrNotFound
+	}
+	return session, err
+}
+
+func (s *PostgresStore) DeleteSession(ctx context.Context, tokenHash string) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash=$1`, tokenHash)
+	return err
+}
+
 func (s *PostgresStore) CreateProject(ctx context.Context, ownerID, baseDomain, name string, repositoryID int64, repositoryFullName, branch, healthPath string) (Project, error) {
 	slug := makeSlug(name)
 	if !slugPattern.MatchString(slug) {

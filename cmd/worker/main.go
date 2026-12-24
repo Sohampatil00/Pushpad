@@ -45,6 +45,10 @@ func main() {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
+	if err := repository.Migrate(context.Background(), "migrations/004_auth_sessions.sql"); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
 	service := worker.DefaultService(repository)
 	if cfg.Runtime == "kubernetes" {
 		service = worker.KubernetesService(repository, cfg.KubernetesNamespace, cfg.KubernetesRegistry)

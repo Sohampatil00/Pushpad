@@ -134,6 +134,7 @@ The current verified slice includes:
 - Kubernetes build Jobs using Kaniko, pinned public GitHub commits, and streamed `kubectl logs`.
 - Kubernetes application Deployment/Service creation with readiness waits and security defaults.
 - Kubernetes Ingress promotion from project subdomain to the active Service.
+- PostgreSQL-backed sessions with hashed session cookies and encrypted GitHub OAuth token storage when `ENCRYPTION_KEY` is configured.
 
 ### Runtime selection
 
@@ -153,7 +154,7 @@ KUBERNETES_REGISTRY=ghcr.io/your-user
 
 In Kubernetes mode, the worker does not mount the Docker socket. A Kaniko build Job clones the configured public GitHub repository at the requested commit, pushes the image to `KUBERNETES_REGISTRY`, and the runtime adapter applies a Deployment and Service. The cluster must already provide image-pull credentials for private registries; private GitHub repositories and registry credentials are remaining production hardening work.
 
-OAuth sessions are in-memory during this milestone. Production work must move session state and encrypted provider tokens to durable storage before horizontal scaling or public exposure.
+For development, omitting `ENCRYPTION_KEY` keeps the local OAuth token storage compatible with the in-memory test mode. PostgreSQL deployments should configure `ENCRYPTION_KEY`; the session cookie value is hashed before persistence, OAuth tokens are encrypted with AES-GCM, and session records survive API restarts. Key rotation and a managed secret store remain production hardening work.
 - Deployment state transition rules.
 - Health and readiness endpoints.
 - Unit and HTTP handler tests.

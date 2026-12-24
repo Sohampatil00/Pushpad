@@ -24,6 +24,12 @@ type User struct {
 	AvatarURL    string `json:"avatar_url"`
 }
 
+type SessionRecord struct {
+	UserID    string
+	TokenHash string
+	ExpiresAt time.Time
+}
+
 type Deployment struct {
 	ID             string     `json:"id"`
 	ProjectID      string     `json:"project_id"`

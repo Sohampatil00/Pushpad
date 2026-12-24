@@ -44,3 +44,34 @@ func TestOAuthStateIsConsumedAndSessionCreated(t *testing.T) {
 		t.Fatal("OAuth state was reusable")
 	}
 }
+
+func TestSessionSurvivesServiceRecreationAndEncryptsToken(t *testing.T) {
+	repository := store.New()
+	first := NewWithEncryptionKey(fakeProvider{}, repository, "test-encryption-secret")
+	state, _, err := first.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionToken, _, err := first.Complete(context.Background(), state, "code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.AddCookie(&http.Cookie{Name: SessionCookie, Value: sessionToken})
+	second := NewWithEncryptionKey(fakeProvider{}, repository, "test-encryption-secret")
+	session, ok := second.SessionFromRequest(request)
+	if !ok || session.GitHubToken != "token-1" {
+		t.Fatalf("persistent session failed: %+v", session)
+	}
+	ciphertext, err := repository.GetOAuthToken(context.Background(), session.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(ciphertext) == "token-1" {
+		t.Fatal("OAuth token was stored in plaintext")
+	}
+	second.Logout(request)
+	if second.HasSession(request) {
+		t.Fatal("logout did not revoke session")
+	}
+}

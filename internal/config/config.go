@@ -18,6 +18,7 @@ type Config struct {
 	GitHubClientSecret   string
 	GitHubCallbackURL    string
 	GitHubWebhookBaseURL string
+	EncryptionKey        string
 	LocalUserID          string
 	BuildTimeoutSeconds  int
 	HealthTimeoutSeconds int
@@ -47,6 +48,7 @@ func Load() (Config, error) {
 		GitHubClientSecret:   envOr("GITHUB_CLIENT_SECRET", ""),
 		GitHubCallbackURL:    envOr("GITHUB_CALLBACK_URL", "http://127.0.0.1:8080/auth/github/callback"),
 		GitHubWebhookBaseURL: envOr("GITHUB_WEBHOOK_BASE_URL", "http://127.0.0.1:8080/webhooks/github"),
+		EncryptionKey:        envOr("ENCRYPTION_KEY", ""),
 		LocalUserID:          envOr("LOCAL_USER_ID", "00000000-0000-0000-0000-000000000001"),
 		MaxCPU:               envOr("MAX_CPU", "1"),
 		BuildTimeoutSeconds:  intEnvOr("BUILD_TIMEOUT_SECONDS", 900),

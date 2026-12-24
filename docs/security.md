@@ -12,6 +12,8 @@ The MVP assumes connected repositories are trusted by the platform owner. It mus
 
 - Use OAuth `state` and short-lived sessions.
 - Encrypt GitHub tokens and webhook secrets at rest.
+
+The current implementation stores only a SHA-256 hash of the session cookie in PostgreSQL. GitHub access tokens are encrypted with AES-GCM when `ENCRYPTION_KEY` is configured; use a managed secret store for that key in staging or production and plan key rotation before public deployment.
 - Verify webhook signatures over the raw body.
 - Authorize every project and deployment query by owner or role.
 - Use parameterized SQL and strict input validation.

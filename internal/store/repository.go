@@ -11,6 +11,11 @@ type Repository interface {
 	Ping(context.Context) error
 	Migrate(context.Context, string) error
 	UpsertGitHubUser(context.Context, int64, string, string) (User, error)
+	UpsertOAuthToken(context.Context, string, []byte) error
+	GetOAuthToken(context.Context, string) ([]byte, error)
+	CreateSession(context.Context, string, string, time.Time) error
+	GetSession(context.Context, string) (SessionRecord, error)
+	DeleteSession(context.Context, string) error
 	CreateProject(context.Context, string, string, string, int64, string, string, string) (Project, error)
 	ListProjects(context.Context, string) ([]Project, error)
 	GetProject(context.Context, string, string) (Project, error)
