@@ -15,17 +15,18 @@ var namePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 var ingressDomainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$`)
 
 type DeploymentSpec struct {
-	Namespace     string
-	Name          string
-	Image         string
-	ProjectID     string
-	DeploymentID  string
-	ContainerPort int
-	CPURequest    string
-	CPULimit      string
-	MemoryRequest string
-	MemoryLimit   string
-	HealthPath    string
+	Namespace           string
+	Name                string
+	Image               string
+	ProjectID           string
+	DeploymentID        string
+	ContainerPort       int
+	CPURequest          string
+	CPULimit            string
+	MemoryRequest       string
+	MemoryLimit         string
+	HealthPath          string
+	ImagePullSecretName string
 }
 
 type Executor func(context.Context, string, ...string) ([]byte, error)
@@ -34,10 +35,12 @@ type StreamExecutor func(context.Context, io.Writer, string, ...string) error
 type IngressApplyExecutor func(context.Context, string) error
 
 type Adapter struct {
-	Exec       Executor
-	ApplyExec  ManifestExecutor
-	StreamExec StreamExecutor
-	Namespace  string
+	Exec               Executor
+	ApplyExec          ManifestExecutor
+	StreamExec         StreamExecutor
+	Namespace          string
+	GitHubSecretName   string
+	RegistrySecretName string
 }
 
 func New() *Adapter {
@@ -64,7 +67,7 @@ func (a *Adapter) BuildWithLogs(ctx context.Context, options runner.BuildOptions
 	jobName := "pushpad-build-" + options.DeploymentID
 	manifest, err := GenerateBuildJob(BuildSpec{
 		Namespace: namespace, Name: jobName, RepositoryFullName: options.RepositoryFullName,
-		CommitSHA: options.CommitSHA, ImageRef: options.ImageRef,
+		CommitSHA: options.CommitSHA, ImageRef: options.ImageRef, GitHubSecretName: a.GitHubSecretName,
 	})
 	if err != nil {
 		return err
@@ -108,6 +111,7 @@ func (a *Adapter) Start(ctx context.Context, options runner.RunOptions) (string,
 		ProjectID: options.ProjectID, DeploymentID: options.DeploymentID,
 		ContainerPort: options.ContainerPort, CPURequest: options.CPU, CPULimit: options.CPU,
 		MemoryRequest: options.Memory, MemoryLimit: options.Memory, HealthPath: options.HealthPath,
+		ImagePullSecretName: a.RegistrySecretName,
 	})
 	if err != nil {
 		return "", nil, err
@@ -141,6 +145,7 @@ type BuildSpec struct {
 	RepositoryFullName string
 	CommitSHA          string
 	ImageRef           string
+	GitHubSecretName   string
 }
 
 func GenerateBuildJob(spec BuildSpec) (string, error) {
@@ -159,7 +164,7 @@ func GenerateBuildJob(spec BuildSpec) (string, error) {
 	if err := validateValue(spec.ImageRef, "image reference"); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf(`apiVersion: batch/v1
+	manifest := fmt.Sprintf(`apiVersion: batch/v1
 kind: Job
 metadata:
   name: %s
@@ -206,7 +211,15 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-`, spec.Name, spec.Namespace, spec.Name, spec.RepositoryFullName, spec.CommitSHA, spec.CommitSHA, spec.ImageRef), nil
+`, spec.Name, spec.Namespace, spec.Name, spec.RepositoryFullName, spec.CommitSHA, spec.CommitSHA, spec.ImageRef)
+	if spec.GitHubSecretName != "" {
+		if err := validateName(spec.GitHubSecretName, "GitHub secret name"); err != nil {
+			return "", err
+		}
+		manifest = strings.Replace(manifest, `git clone --no-checkout`, `git -c http.extraHeader="Authorization: Bearer $GITHUB_TOKEN" clone --no-checkout`, 1)
+		manifest = strings.Replace(manifest, "          volumeMounts:\n            - name: workspace", "          env:\n            - name: GITHUB_TOKEN\n              valueFrom:\n                secretKeyRef:\n                  name: "+spec.GitHubSecretName+"\n                  key: token\n          volumeMounts:\n            - name: workspace", 1)
+	}
+	return manifest, nil
 }
 
 func validateBuildOptions(options runner.BuildOptions) error {
@@ -239,7 +252,7 @@ func GenerateDeployment(spec DeploymentSpec) (string, error) {
 	if spec.HealthPath == "" || !strings.HasPrefix(spec.HealthPath, "/") {
 		return "", fmt.Errorf("health path must start with /")
 	}
-	return fmt.Sprintf(`apiVersion: apps/v1
+	manifest := fmt.Sprintf(`apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: %s
@@ -303,7 +316,14 @@ spec:
     - name: http
       port: %d
       targetPort: http
-`, spec.Name, spec.Namespace, spec.Name, spec.ProjectID, spec.DeploymentID, spec.Name, spec.Name, spec.ProjectID, spec.DeploymentID, spec.Image, spec.ContainerPort, spec.CPURequest, spec.MemoryRequest, spec.CPULimit, spec.MemoryLimit, spec.HealthPath, spec.Name, spec.Namespace, spec.ProjectID, spec.DeploymentID, spec.Name, spec.ContainerPort), nil
+	`, spec.Name, spec.Namespace, spec.Name, spec.ProjectID, spec.DeploymentID, spec.Name, spec.Name, spec.ProjectID, spec.DeploymentID, spec.Image, spec.ContainerPort, spec.CPURequest, spec.MemoryRequest, spec.CPULimit, spec.MemoryLimit, spec.HealthPath, spec.Name, spec.Namespace, spec.ProjectID, spec.DeploymentID, spec.Name, spec.ContainerPort)
+	if spec.ImagePullSecretName != "" {
+		if err := validateName(spec.ImagePullSecretName, "image pull secret name"); err != nil {
+			return "", err
+		}
+		manifest = strings.Replace(manifest, "      containers:\n", "      imagePullSecrets:\n        - name: "+spec.ImagePullSecretName+"\n      containers:\n", 1)
+	}
+	return manifest, nil
 }
 
 func (a *Adapter) Apply(ctx context.Context, manifest string) error {

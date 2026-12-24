@@ -60,9 +60,9 @@ func main() {
 
 	var authService *auth.Service
 	if cfg.GitHubClientID != "" && cfg.GitHubClientSecret != "" {
-		authService = auth.NewWithEncryptionKey(github.NewHTTPClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.GitHubCallbackURL), repository, cfg.EncryptionKey)
+		authService = auth.NewWithEncryptionKeys(github.NewHTTPClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.GitHubCallbackURL), repository, cfg.EncryptionKey, cfg.PreviousEncryptionKey)
 	}
-	server := &http.Server{Addr: cfg.HTTPAddr, Handler: (&httpapi.Server{Store: repository, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain, Logger: logger, Auth: authService, WebhookBaseURL: cfg.GitHubWebhookBaseURL}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: cfg.HTTPAddr, Handler: (&httpapi.Server{Store: repository, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain, Logger: logger, Auth: authService, WebhookBaseURL: cfg.GitHubWebhookBaseURL, SecureCookies: cfg.SecureCookies}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		logger.Info("api listening", "addr", cfg.HTTPAddr)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {

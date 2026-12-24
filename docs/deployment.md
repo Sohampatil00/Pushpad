@@ -184,10 +184,12 @@ Example worker configuration:
 RUNTIME=kubernetes
 KUBERNETES_NAMESPACE=pushpad
 KUBERNETES_REGISTRY=ghcr.io/your-user
+KUBERNETES_GITHUB_SECRET=pushpad-github-source
+KUBERNETES_REGISTRY_SECRET=pushpad-registry-pull
 STORAGE_MODE=postgres
 ```
 
-The worker process needs Kubernetes credentials through the normal kubeconfig or in-cluster service-account mechanism and must have permission to create, get, list, watch, delete, and read logs for Jobs, Deployments, Services, and Ingresses. The current build path supports public repositories and assumes the registry is already authenticated. Before public or multi-tenant use, add namespace-per-tenant isolation, image-pull secrets, quotas, network policies, Pod Security Admission, private-repository credentials, and cleanup controllers.
+The worker process needs Kubernetes credentials through the normal kubeconfig or in-cluster service-account mechanism and must have permission to create, get, list, watch, delete, and read logs for Jobs, Deployments, Services, and Ingresses. Create the referenced Kubernetes Secrets before deploying: `KUBERNETES_GITHUB_SECRET` must contain a `token` key, and `KUBERNETES_REGISTRY_SECRET` is used as an image pull secret. Secret values are never rendered into manifests. Before public or multi-tenant use, add namespace-per-tenant isolation, quotas, network policies, Pod Security Admission, and cleanup controllers.
 
 Kubernetes promotion applies an Nginx Ingress rule from the project domain to the deployment Service. An Nginx Ingress Controller must already be installed in the cluster. The Docker/Nginx host-port router remains separate; enabling `NGINX_ENABLED` with `RUNTIME=kubernetes` produces a warning and uses the Kubernetes Ingress adapter instead.
 

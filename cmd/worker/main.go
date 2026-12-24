@@ -53,9 +53,9 @@ func main() {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
-	service := worker.DefaultService(repository)
+	service := worker.DockerService(repository, cfg.GitHubSourceToken)
 	if cfg.Runtime == "kubernetes" {
-		service = worker.KubernetesService(repository, cfg.KubernetesNamespace, cfg.KubernetesRegistry)
+		service = worker.KubernetesService(repository, cfg.KubernetesNamespace, cfg.KubernetesRegistry, cfg.KubernetesGitHubSecret, cfg.KubernetesRegistrySecret)
 	} else {
 		service.Health = &health.Checker{Host: cfg.RuntimeHost}
 	}

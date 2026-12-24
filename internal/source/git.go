@@ -11,13 +11,20 @@ var repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 type Git struct {
-	Exec func(context.Context, string, ...string) ([]byte, error)
+	Exec  func(context.Context, string, ...string) ([]byte, error)
+	Token string
 }
 
 func NewGit() *Git {
 	return &Git{Exec: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, name, args...).CombinedOutput()
 	}}
+}
+
+func NewGitWithToken(token string) *Git {
+	g := NewGit()
+	g.Token = token
+	return g
 }
 
 func (g *Git) Checkout(ctx context.Context, repositoryFullName, commitSHA, destination string) error {
@@ -31,10 +38,20 @@ func (g *Git) Checkout(ctx context.Context, repositoryFullName, commitSHA, desti
 		return fmt.Errorf("checkout destination is required")
 	}
 	url := "https://github.com/" + repositoryFullName + ".git"
-	if output, err := g.Exec(ctx, "git", "clone", "--filter=blob:none", "--no-checkout", "--depth=1", url, destination); err != nil {
+	cloneArgs := []string{"clone", "--filter=blob:none", "--no-checkout", "--depth=1"}
+	if g.Token != "" {
+		cloneArgs = append(cloneArgs, "-c", "http.extraHeader=Authorization: Bearer "+g.Token)
+	}
+	cloneArgs = append(cloneArgs, url, destination)
+	if output, err := g.Exec(ctx, "git", cloneArgs...); err != nil {
 		return fmt.Errorf("git clone failed: %w: %s", err, output)
 	}
-	if output, err := g.Exec(ctx, "git", "-C", destination, "fetch", "--depth=1", "origin", commitSHA); err != nil {
+	fetchArgs := []string{"-C", destination}
+	if g.Token != "" {
+		fetchArgs = append(fetchArgs, "-c", "http.extraHeader=Authorization: Bearer "+g.Token)
+	}
+	fetchArgs = append(fetchArgs, "fetch", "--depth=1", "origin", commitSHA)
+	if output, err := g.Exec(ctx, "git", fetchArgs...); err != nil {
 		return fmt.Errorf("git fetch failed: %w: %s", err, output)
 	}
 	if output, err := g.Exec(ctx, "git", "-C", destination, "checkout", "--detach", commitSHA); err != nil {

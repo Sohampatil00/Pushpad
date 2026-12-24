@@ -20,11 +20,12 @@ import (
 const SessionCookie = "pushpad_session"
 
 type Service struct {
-	Provider github.OAuthClient
-	mu       sync.Mutex
-	states   map[string]time.Time
-	users    store.Repository
-	key      []byte
+	Provider    github.OAuthClient
+	mu          sync.Mutex
+	states      map[string]time.Time
+	users       store.Repository
+	key         []byte
+	previousKey []byte
 }
 
 type Session struct {
@@ -34,16 +35,25 @@ type Session struct {
 }
 
 func New(provider github.OAuthClient, users store.Repository) *Service {
-	return NewWithEncryptionKey(provider, users, "")
+	return NewWithEncryptionKeys(provider, users, "", "")
 }
 
 func NewWithEncryptionKey(provider github.OAuthClient, users store.Repository, secret string) *Service {
+	return NewWithEncryptionKeys(provider, users, secret, "")
+}
+
+func NewWithEncryptionKeys(provider github.OAuthClient, users store.Repository, current, previous string) *Service {
 	var key []byte
-	if secret != "" {
-		sum := sha256.Sum256([]byte(secret))
+	var previousKey []byte
+	if current != "" {
+		sum := sha256.Sum256([]byte(current))
 		key = sum[:]
 	}
-	return &Service{Provider: provider, states: make(map[string]time.Time), users: users, key: key}
+	if previous != "" {
+		sum := sha256.Sum256([]byte(previous))
+		previousKey = sum[:]
+	}
+	return &Service{Provider: provider, states: make(map[string]time.Time), users: users, key: key, previousKey: previousKey}
 }
 
 func (s *Service) Begin() (string, string, error) {
@@ -148,6 +158,8 @@ func randomToken(size int) (string, error) {
 	return hex.EncodeToString(data), nil
 }
 
+func RandomToken(size int) (string, error) { return randomToken(size) }
+
 func hashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
@@ -173,24 +185,26 @@ func (s *Service) encrypt(value string) ([]byte, error) {
 }
 
 func (s *Service) decrypt(value []byte) (string, error) {
-	if len(s.key) == 0 {
+	if len(s.key) == 0 && len(s.previousKey) == 0 {
 		return string(value), nil
 	}
-	block, err := aes.NewCipher(s.key)
-	if err != nil {
-		return "", err
+	for _, key := range [][]byte{s.key, s.previousKey} {
+		if len(key) == 0 {
+			continue
+		}
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			continue
+		}
+		gcm, err := cipher.NewGCM(block)
+		if err != nil || len(value) < gcm.NonceSize() {
+			continue
+		}
+		nonce, ciphertext := value[:gcm.NonceSize()], value[gcm.NonceSize():]
+		plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+		if err == nil {
+			return string(plaintext), nil
+		}
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
-	}
-	if len(value) < gcm.NonceSize() {
-		return "", fmt.Errorf("invalid encrypted token")
-	}
-	nonce, ciphertext := value[:gcm.NonceSize()], value[gcm.NonceSize():]
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
-	if err != nil {
-		return "", fmt.Errorf("decrypt OAuth token: %w", err)
-	}
-	return string(plaintext), nil
+	return "", fmt.Errorf("decrypt OAuth token: no configured key could decrypt value")
 }

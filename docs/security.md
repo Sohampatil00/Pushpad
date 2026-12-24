@@ -14,6 +14,8 @@ The MVP assumes connected repositories are trusted by the platform owner. It mus
 - Encrypt GitHub tokens and webhook secrets at rest.
 
 The current implementation stores only a SHA-256 hash of the session cookie in PostgreSQL. GitHub access tokens are encrypted with AES-GCM when `ENCRYPTION_KEY` is configured; use a managed secret store for that key in staging or production and plan key rotation before public deployment.
+
+The HTTP boundary applies per-client route-group rate limits and validates a double-submit CSRF token for authenticated browser mutations. Production cookies are marked `Secure` automatically when `APP_ENV=production` or when `SECURE_COOKIES=true`. Build output passes through a redacting writer before persistence. Private GitHub checkout can use `GITHUB_SOURCE_TOKEN`; Kubernetes uses existing Secret references through `KUBERNETES_GITHUB_SECRET` and `KUBERNETES_REGISTRY_SECRET`, so token values are never placed in manifests.
 - Verify webhook signatures over the raw body.
 - Authorize every project and deployment query by owner or role.
 - Use parameterized SQL and strict input validation.

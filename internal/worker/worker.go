@@ -12,6 +12,7 @@ import (
 	"github.com/Sohampatil00/Pushpad/internal/kubernetes"
 	"github.com/Sohampatil00/Pushpad/internal/runner"
 	platformruntime "github.com/Sohampatil00/Pushpad/internal/runtime"
+	"github.com/Sohampatil00/Pushpad/internal/security"
 	"github.com/Sohampatil00/Pushpad/internal/source"
 	"github.com/Sohampatil00/Pushpad/internal/store"
 )
@@ -105,7 +106,7 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		HealthPath:         project.HealthPath,
 		HealthTimeout:      60 * time.Second,
 		Phase:              phase,
-	}, s.Checkout, s.Runtime, s.Health, s.Store.LogWriter(deployment.ID))
+	}, s.Checkout, s.Runtime, s.Health, security.RedactingWriter{Destination: s.Store.LogWriter(deployment.ID)})
 	if phaseErr != nil {
 		runErr = phaseErr
 	}
@@ -196,9 +197,15 @@ func DefaultService(storeInstance store.Repository) *Service {
 	return New(storeInstance, source.NewGit(), runner.NewDocker(), healthChecker{})
 }
 
-func KubernetesService(storeInstance store.Repository, namespace, imagePrefix string) *Service {
+func DockerService(storeInstance store.Repository, githubToken string) *Service {
+	return New(storeInstance, source.NewGitWithToken(githubToken), runner.NewDocker(), healthChecker{})
+}
+
+func KubernetesService(storeInstance store.Repository, namespace, imagePrefix, githubSecretName, registrySecretName string) *Service {
 	runtime := kubernetes.New()
 	runtime.Namespace = namespace
+	runtime.GitHubSecretName = githubSecretName
+	runtime.RegistrySecretName = registrySecretName
 	service := New(storeInstance, source.NewGit(), runtime, noopHealthChecker{})
 	service.ImagePrefix = strings.TrimSuffix(imagePrefix, "/")
 	service.Router = kubernetes.NewIngressRouter(namespace)

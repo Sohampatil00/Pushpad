@@ -22,6 +22,7 @@ type Server struct {
 	Logger         *slog.Logger
 	Auth           *auth.Service
 	WebhookBaseURL string
+	SecureCookies  bool
 }
 
 func (s *Server) Handler() http.Handler {
@@ -38,7 +39,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/me", s.me)
 	mux.HandleFunc("/api/v1/repositories", s.repositories)
 	mux.Handle("/", web.Handler())
-	return requestLogging(mux, s.Logger)
+	return requestLogging(rateLimited(csrfProtected(mux)), s.Logger)
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
@@ -338,7 +339,9 @@ func (s *Server) githubCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "OAUTH_CALLBACK_FAILED", "GitHub OAuth callback failed")
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: sessionToken, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
+	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: sessionToken, Path: "/", HttpOnly: true, Secure: s.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
+	csrfToken, _ := auth.RandomToken(32)
+	http.SetCookie(w, &http.Cookie{Name: "pushpad_csrf", Value: csrfToken, Path: "/", HttpOnly: false, Secure: s.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
 	writeJSON(w, http.StatusOK, map[string]any{"id": user.ID, "login": user.Login, "avatar_url": user.AvatarURL})
 }
 
@@ -346,7 +349,8 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if s.Auth != nil {
 		s.Auth.Logout(r)
 	}
-	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", HttpOnly: true, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", HttpOnly: true, Secure: s.SecureCookies, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: "pushpad_csrf", Value: "", Path: "/", Secure: s.SecureCookies, MaxAge: -1})
 	writeJSON(w, http.StatusOK, map[string]bool{"logged_out": true})
 }
 

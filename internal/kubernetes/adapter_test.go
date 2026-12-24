@@ -61,6 +61,23 @@ func TestGenerateBuildJobPinsRepositoryCommitAndImage(t *testing.T) {
 	}
 }
 
+func TestGenerateManifestsReferenceSecretsWithoutEmbeddingValues(t *testing.T) {
+	job, err := GenerateBuildJob(BuildSpec{Namespace: "pushpad", Name: "pushpad-build-1", RepositoryFullName: "Sohampatil00/demo-app", CommitSHA: strings.Repeat("a", 40), ImageRef: "registry.example.com/demo:1", GitHubSecretName: "github-source"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(job, "name: github-source") || strings.Contains(job, "token:") {
+		t.Fatalf("unexpected GitHub secret manifest: %s", job)
+	}
+	deployment, err := GenerateDeployment(DeploymentSpec{Namespace: "pushpad", Name: "pushpad-app", Image: "registry.example.com/demo:1", ContainerPort: 8080, HealthPath: "/", ImagePullSecretName: "registry-pull"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(deployment, "name: registry-pull") {
+		t.Fatalf("image pull secret missing: %s", deployment)
+	}
+}
+
 func TestKubernetesRuntimeBuildAndStartUseKubectl(t *testing.T) {
 	var applied []string
 	var commands []string
