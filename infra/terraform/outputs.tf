@@ -19,6 +19,10 @@ output "rds_endpoint" {
 }
 
 output "rds_database_url" {
-  value     = var.enable_rds ? "postgres://pushpad:<password>@${aws_db_instance.pushpad[0].address}:5432/pushpad?sslmode=require" : null
+  value     = var.enable_rds ? "Retrieve the RDS-managed secret from Secrets Manager and construct the URL from its host, username, and password fields." : null
   sensitive = true
+}
+
+output "runtime_secret_arn" {
+  value = aws_secretsmanager_secret.runtime.arn
 }

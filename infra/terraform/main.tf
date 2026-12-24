@@ -17,6 +17,34 @@ data "aws_ami" "amazon_linux" {
   }
 }
 
+resource "random_password" "encryption_key" {
+  length  = 64
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "runtime" {
+  name                    = "pushpad/${var.environment}/runtime"
+  description             = "Pushpad runtime encryption material"
+  recovery_window_in_days = 7
+}
+
+resource "aws_secretsmanager_secret_version" "runtime" {
+  secret_id = aws_secretsmanager_secret.runtime.id
+  secret_string = jsonencode({
+    encryption_key = random_password.encryption_key.result
+  })
+}
+
+resource "aws_secretsmanager_secret_rotation" "runtime" {
+  count               = var.enable_secret_rotation && var.rotation_lambda_arn != "" ? 1 : 0
+  secret_id           = aws_secretsmanager_secret.runtime.id
+  rotation_lambda_arn = var.rotation_lambda_arn
+
+  rotation_rules {
+    automatically_after_days = 30
+  }
+}
+
 resource "aws_vpc" "pushpad" {
   cidr_block           = "10.42.0.0/16"
   enable_dns_support   = true
@@ -168,7 +196,7 @@ resource "aws_db_instance" "pushpad" {
   storage_encrypted      = true
   db_name                = "pushpad"
   username               = "pushpad"
-  password               = var.db_password
+  manage_master_user_password = true
   port                   = 5432
   publicly_accessible    = false
   multi_az               = false
@@ -213,6 +241,22 @@ resource "aws_iam_role_policy" "ecr_read" {
   })
 }
 
+resource "aws_iam_role_policy" "secrets_read" {
+  name = "pushpad-${var.environment}-secrets-read"
+  role = aws_iam_role.ec2.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+      Resource = concat(
+        [aws_secretsmanager_secret.runtime.arn],
+        var.enable_rds ? [aws_db_instance.pushpad[0].master_user_secret[0].secret_arn] : []
+      )
+    }]
+  })
+}
+
 resource "aws_instance" "pushpad" {
   ami                         = data.aws_ami.amazon_linux.id
   instance_type               = var.instance_type
@@ -225,7 +269,8 @@ resource "aws_instance" "pushpad" {
   user_data = templatefile("${path.module}/user-data.sh.tftpl", {
     repository_url = var.project_repository_url
     ecr_repository  = aws_ecr_repository.pushpad.repository_url
-    database_url    = var.enable_rds ? "postgres://pushpad:${var.db_password}@${aws_db_instance.pushpad[0].address}:5432/pushpad?sslmode=require" : ""
+    runtime_secret_arn = aws_secretsmanager_secret.runtime.arn
+    database_secret_arn = var.enable_rds ? aws_db_instance.pushpad[0].master_user_secret[0].secret_arn : ""
   })
 
   root_block_device {

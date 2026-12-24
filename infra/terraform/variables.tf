@@ -49,15 +49,20 @@ variable "db_instance_class" {
   default     = "db.t4g.micro"
 }
 
-variable "db_password" {
-  type        = string
-  description = "PostgreSQL password. Use a secret manager for real environments."
-  sensitive   = true
-  default     = ""
-}
-
 variable "ecr_repository_name" {
   type        = string
   description = "ECR repository for Pushpad images."
   default     = "pushpad"
+}
+
+variable "enable_secret_rotation" {
+  type        = bool
+  description = "Enable 30-day Secrets Manager rotation using the supplied rotation Lambda."
+  default     = false
+}
+
+variable "rotation_lambda_arn" {
+  type        = string
+  description = "Secrets Manager rotation Lambda ARN. Required when enable_secret_rotation is true."
+  default     = ""
 }

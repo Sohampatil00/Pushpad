@@ -32,6 +32,8 @@ project_repository_url = "https://github.com/Sohampatil00/Pushpad.git"
 enable_rds            = false
 ```
 
+The EC2 instance retrieves its runtime encryption key and, when RDS is enabled, the AWS-managed RDS credentials from Secrets Manager. Do not add a database password to `terraform.tfvars`.
+
 Keep `admin_cidr` restricted to your own IP. Do not commit `terraform.tfvars` or Terraform state.
 
 ## Validate and plan
@@ -53,7 +55,7 @@ terraform output public_ip
 terraform output ecr_repository_url
 ```
 
-The EC2 user-data script installs Docker, clones Pushpad, logs in to ECR, and starts the Compose stack. First boot can take several minutes. Inspect progress with:
+The EC2 user-data script installs Docker, retrieves Secrets Manager values using the EC2 instance role, clones Pushpad, logs in to ECR, and starts the Compose stack. First boot can take several minutes. Inspect progress with:
 
 ```bash
 ssh ec2-user@$(terraform output -raw public_ip)

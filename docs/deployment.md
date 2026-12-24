@@ -179,10 +179,11 @@ The Terraform stack now also provisions an immutable, scan-on-push ECR repositor
 ```hcl
 enable_rds        = true
 db_instance_class = "db.t4g.micro"
-db_password       = "use-a-learning-only-password"
 ```
 
-When enabled, Terraform creates a private PostgreSQL RDS instance, a two-subnet DB subnet group, and a security group that permits port 5432 only from the Pushpad EC2 security group. The instance is single-AZ for cost control and is not production HA. Terraform outputs the ECR URL and a password-placeholder database URL. Do not store real database passwords in Terraform variables or state for production; use Secrets Manager/SSM and inject them at runtime.
+When enabled, Terraform creates a private PostgreSQL RDS instance with an AWS-managed master-user secret, a two-subnet DB subnet group, and a security group that permits port 5432 only from the Pushpad EC2 security group. The instance is single-AZ for cost control and is not production HA. The EC2 boot script reads the RDS secret and Pushpad encryption key from Secrets Manager with its instance role; credentials are not placed in Terraform user data. Terraform state still contains infrastructure metadata, so use an encrypted remote backend with restricted access.
+
+Pushpad's runtime secret contains the encryption key. Set `enable_secret_rotation=true` and provide `rotation_lambda_arn` to enable a 30-day Secrets Manager rotation schedule. The Lambda must implement the Secrets Manager rotation contract and update the application secret safely. Because Pushpad supports `PREVIOUS_ENCRYPTION_KEY`, deploy the new key as the current key and retain the old key as the previous key during a rotation window before re-encrypting existing data.
 
 After provisioning:
 

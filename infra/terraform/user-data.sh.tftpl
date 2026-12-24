@@ -2,7 +2,7 @@
 set -euxo pipefail
 
 dnf update -y
-dnf install -y docker git
+dnf install -y docker git jq
 if ! command -v aws >/dev/null 2>&1; then dnf install -y awscli-2; fi
 systemctl enable --now docker
 usermod -aG docker ec2-user
@@ -12,12 +12,23 @@ git clone ${repository_url} /opt/pushpad
 cd /opt/pushpad
 mkdir -p .local/nginx/conf.d
 cp .env.example .env
-if [ -n "${database_url}" ]; then
-  sed -i "s#^DATABASE_URL=.*#DATABASE_URL=${database_url}#" .env
-fi
 sed -i 's/^STORAGE_MODE=.*/STORAGE_MODE=postgres/' .env
 sed -i 's/^NGINX_ENABLED=.*/NGINX_ENABLED=true/' .env
 sed -i 's/^RUNTIME_HOST=.*/RUNTIME_HOST=host.docker.internal/' .env
+
+# Fetch secrets at boot. Tracing is disabled so values never appear in cloud-init logs.
+set +x
+umask 077
+runtime_secret=$(aws secretsmanager get-secret-value --secret-id ${runtime_secret_arn} --query SecretString --output text)
+encryption_key=$(printf '%s' "$runtime_secret" | jq -r '.encryption_key')
+printf '\nENCRYPTION_KEY=%s\nSECURE_COOKIES=true\n' "$encryption_key" >> .env
+if [ -n "${database_secret_arn}" ]; then
+  database_secret=$(aws secretsmanager get-secret-value --secret-id ${database_secret_arn} --query SecretString --output text)
+  database_url=$(printf '%s' "$database_secret" | jq -r '"postgres://" + .username + ":" + .password + "@" + .host + ":" + (.port|tostring) + "/" + (.dbname // "pushpad") + "?sslmode=require"')
+  printf 'DATABASE_URL=%s\n' "$database_url" >> .env
+fi
+unset runtime_secret encryption_key database_secret database_url
+set -x
 
 aws ecr get-login-password | docker login --username AWS --password-stdin ${ecr_repository}
 
