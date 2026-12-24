@@ -43,6 +43,7 @@ The API handles authentication, project configuration, webhook verification, dep
 
 ## Core features
 
+- Embedded web dashboard for projects and deployment inspection.
 - GitHub OAuth login and repository selection.
 - Repository and branch configuration.
 - GitHub webhook handling for automatic deployments.

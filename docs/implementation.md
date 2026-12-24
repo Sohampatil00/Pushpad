@@ -124,6 +124,7 @@ The current verified slice includes:
 - Owner-scoped deployment log retrieval through the API.
 - Signed GitHub push webhook handling with branch filtering and delivery deduplication.
 - GitHub OAuth authorization, callback sessions, repository listing, and webhook registration hooks.
+- Embedded dependency-free dashboard for login, repository selection, projects, deployments, and logs.
 
 OAuth sessions are in-memory during this milestone. Production work must move session state and encrypted provider tokens to durable storage before horizontal scaling or public exposure.
 - Deployment state transition rules.

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pushpad</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <span class="brand">Pushpad</span>
+      <span class="muted">developer deployment platform</span>
+    </div>
+    <div id="auth-controls"><a class="button primary" href="/auth/github/start">Sign in with GitHub</a></div>
+  </header>
+
+  <main class="container">
+    <section id="notice" class="notice hidden"></section>
+
+    <section class="hero">
+      <div>
+        <p class="eyebrow">CONTROL PLANE</p>
+        <h1>Deploy from GitHub with confidence.</h1>
+        <p class="muted">Connect a repository, watch the worker build it, and inspect every deployment.</p>
+      </div>
+      <div class="health-pill"><span class="dot"></span><span id="health-text">Checking API</span></div>
+    </section>
+
+    <section class="grid two-col">
+      <article class="card">
+        <div class="card-heading"><h2>New project</h2><span class="badge">MVP</span></div>
+        <p class="muted">Choose a repository and branch. Pushpad will register the deployment webhook.</p>
+        <div id="login-required" class="empty-state">Sign in with GitHub to load your repositories.</div>
+        <form id="project-form" class="hidden">
+          <label>Repository<select id="repository" required></select></label>
+          <label>Project name<input id="project-name" required placeholder="my-app"></label>
+          <label>Branch<input id="branch" value="main" required></label>
+          <label>Health path<input id="health-path" value="/" required></label>
+          <button class="button primary" type="submit">Create project</button>
+        </form>
+      </article>
+
+      <article class="card">
+        <div class="card-heading"><h2>Projects</h2><button id="refresh-projects" class="button ghost">Refresh</button></div>
+        <div id="projects" class="stack"><div class="empty-state">No projects loaded.</div></div>
+      </article>
+    </section>
+
+    <section class="card">
+      <div class="card-heading"><h2>Deployment inspector</h2><span id="deployment-status" class="badge">No deployment selected</span></div>
+      <div id="deployment-meta" class="muted">Create or deploy a project to inspect its status and logs.</div>
+      <pre id="logs" class="logs">Waiting for deployment logs…</pre>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

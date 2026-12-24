@@ -11,6 +11,7 @@ import (
 	"github.com/Sohampatil00/Pushpad/internal/auth"
 	"github.com/Sohampatil00/Pushpad/internal/github"
 	"github.com/Sohampatil00/Pushpad/internal/store"
+	"github.com/Sohampatil00/Pushpad/web"
 )
 
 type Server struct {
@@ -35,6 +36,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/auth/logout", s.logout)
 	mux.HandleFunc("/me", s.me)
 	mux.HandleFunc("/api/v1/repositories", s.repositories)
+	mux.Handle("/", web.Handler())
 	return requestLogging(mux, s.Logger)
 }
 
