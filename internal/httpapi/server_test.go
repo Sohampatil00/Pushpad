@@ -88,6 +88,30 @@ func TestProjectAuthorizationBoundary(t *testing.T) {
 	}
 }
 
+func TestQueuedDeploymentCanBeCancelled(t *testing.T) {
+	server := &Server{Store: store.New(), OwnerID: "local-user", BaseDomain: "pushpad.local"}
+	project, err := server.Store.CreateProject(nil, "local-user", "pushpad.local", "cancel-app", 123, "soham/cancel-app", "main", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment, err := server.Store.CreateDeployment(nil, "local-user", project.ID, strings.Repeat("a", 40), "cancel-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/deployments/"+deployment.ID+"/cancel", nil)
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"cancelled"`) {
+		t.Fatalf("unexpected cancellation response: %d %s", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodPost, "/api/v1/deployments/"+deployment.ID+"/cancel", nil)
+	response = httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("expected cancellation conflict, got %d", response.Code)
+	}
+}
+
 func TestGitHubWebhookVerifiesAndDeduplicates(t *testing.T) {
 	server := &Server{Store: store.New(), OwnerID: "local-user", BaseDomain: "pushpad.local"}
 	project, err := server.Store.CreateProject(nil, "local-user", "pushpad.local", "demo-app", 123, "soham/demo-app", "main", "/")

@@ -257,6 +257,37 @@ func (s *Store) RequestRollback(ctx context.Context, ownerID, deploymentID strin
 	return s.CreateDeployment(ctx, ownerID, target.ProjectID, target.CommitSHA, "rollback-"+target.ID+"-"+newID())
 }
 
+func (s *Store) CancelDeployment(_ context.Context, ownerID, deploymentID string) (Deployment, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	deployment, ok := s.deployments[deploymentID]
+	if !ok {
+		return Deployment{}, ErrNotFound
+	}
+	project, ok := s.projects[deployment.ProjectID]
+	if !ok || project.OwnerID != ownerID {
+		return Deployment{}, ErrNotFound
+	}
+	if deployment.Status != "queued" {
+		return Deployment{}, ErrConflict
+	}
+	if _, err := deployments.Transition(deployments.Status(deployment.Status), deployments.Cancelled); err != nil {
+		return Deployment{}, err
+	}
+	deployment.Status = string(deployments.Cancelled)
+	now := time.Now().UTC()
+	deployment.FinishedAt = &now
+	s.deployments[deploymentID] = deployment
+	for id, job := range s.jobs {
+		if job.DeploymentID == deploymentID && job.Status == "queued" {
+			job.Status = "dead"
+			job.LeaseUntil = nil
+			s.jobs[id] = job
+		}
+	}
+	return deployment, nil
+}
+
 func (s *Store) ClaimNextJob(_ context.Context, lease time.Duration) (Job, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -443,6 +474,7 @@ func (s *Store) Metrics(_ context.Context, ownerID, projectID string, limit int)
 
 var ErrNotFound = errors.New("not found")
 var ErrDuplicateEvent = errors.New("webhook event already processed")
+var ErrConflict = errors.New("operation conflicts with current deployment state")
 
 func makeSlug(name string) string {
 	value := strings.ToLower(strings.TrimSpace(name))

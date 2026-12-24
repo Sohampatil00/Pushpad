@@ -193,6 +193,23 @@ func (s *Server) deploymentRoutes(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusAccepted, deployment)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "cancel" && r.Method == http.MethodPost {
+		deployment, err := s.Store.CancelDeployment(r.Context(), ownerID, deploymentID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "DEPLOYMENT_NOT_FOUND", "deployment was not found")
+			return
+		}
+		if errors.Is(err, store.ErrConflict) {
+			writeError(w, http.StatusConflict, "CANCELLATION_NOT_ALLOWED", "only queued deployments can be cancelled")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusAccepted, deployment)
+		return
+	}
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
 		return

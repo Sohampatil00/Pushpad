@@ -206,6 +206,37 @@ func (s *PostgresStore) RequestRollback(ctx context.Context, ownerID, deployment
 	return s.CreateDeployment(ctx, ownerID, target.ProjectID, target.CommitSHA, "rollback-"+target.ID+"-"+newID())
 }
 
+func (s *PostgresStore) CancelDeployment(ctx context.Context, ownerID, deploymentID string) (Deployment, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Deployment{}, err
+	}
+	defer tx.Rollback()
+	var deployment Deployment
+	var status string
+	err = tx.QueryRowContext(ctx, `SELECT d.id,d.project_id,d.commit_sha,d.source_event_id,d.status,d.image_ref,d.container_id,d.failure_code,d.failure_message,d.created_at,d.started_at,d.finished_at FROM deployments d JOIN projects p ON p.id=d.project_id WHERE d.id=$1 AND p.owner_id=$2 FOR UPDATE`, deploymentID, ownerID).Scan(&deployment.ID, &deployment.ProjectID, &deployment.CommitSHA, &deployment.SourceEventID, &status, &deployment.ImageRef, &deployment.ContainerID, &deployment.FailureCode, &deployment.FailureMessage, &deployment.CreatedAt, &deployment.StartedAt, &deployment.FinishedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Deployment{}, ErrNotFound
+	}
+	if err != nil {
+		return Deployment{}, err
+	}
+	if status != "queued" {
+		return Deployment{}, ErrConflict
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE deployments SET status='cancelled',finished_at=now() WHERE id=$1`, deploymentID); err != nil {
+		return Deployment{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE deployment_jobs SET status='dead',lease_until=NULL,last_error='cancelled' WHERE deployment_id=$1 AND status='queued'`, deploymentID); err != nil {
+		return Deployment{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Deployment{}, err
+	}
+	deployment.Status = "cancelled"
+	return deployment, nil
+}
+
 func (s *PostgresStore) getDeployment(ctx context.Context, query string, args ...any) (Deployment, error) {
 	var deployment Deployment
 	err := scanDeployment(s.DB.QueryRowContext(ctx, query, args...), &deployment)

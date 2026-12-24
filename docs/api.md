@@ -47,7 +47,7 @@ Example create request:
 | GET | `/projects/{projectId}/deployments` | Deployment history |
 | POST | `/projects/{projectId}/deployments` | Manual deployment of branch head |
 | GET | `/deployments/{deploymentId}` | Deployment status |
-| POST | `/deployments/{deploymentId}/cancel` | Cancel queued/running job |
+| POST | `/deployments/{deploymentId}/cancel` | Cancel a queued deployment |
 | POST | `/deployments/{deploymentId}/rollback` | Promote this successful deployment |
 | GET | `/deployments/{deploymentId}/logs` | Paginated logs |
 | GET | `/deployments/{deploymentId}/logs/stream` | Server-sent event stream |
