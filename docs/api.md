@@ -11,6 +11,8 @@ Base path: `/api/v1`. JSON is used for request and response bodies. All authenti
 | POST | `/auth/logout` | Revoke local session |
 | GET | `/me` | Return current user |
 
+OAuth callback sessions are HTTP-only cookies in the development implementation. The provider token is held only by the development session service; it must be encrypted and persisted before production use.
+
 OAuth `state` is mandatory. Do not accept a callback without a matching, short-lived state value.
 
 ## 2. Projects
@@ -23,6 +25,8 @@ OAuth `state` is mandatory. Do not accept a callback without a matching, short-l
 | GET | `/projects/{projectId}` | Read project details |
 | PATCH | `/projects/{projectId}` | Update branch, health path, or name |
 | DELETE | `/projects/{projectId}` | Disable project and queue cleanup |
+
+| GET | `/repositories` | List repositories available through the current GitHub session |
 
 Example create request:
 

@@ -17,6 +17,13 @@ type Project struct {
 	CreatedAt          time.Time `json:"created_at"`
 }
 
+type User struct {
+	ID           string `json:"id"`
+	GitHubUserID int64  `json:"github_user_id"`
+	Login        string `json:"login"`
+	AvatarURL    string `json:"avatar_url"`
+}
+
 type Deployment struct {
 	ID             string     `json:"id"`
 	ProjectID      string     `json:"project_id"`

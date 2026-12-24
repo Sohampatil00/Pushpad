@@ -10,6 +10,7 @@ type Repository interface {
 	Close() error
 	Ping(context.Context) error
 	Migrate(context.Context, string) error
+	UpsertGitHubUser(context.Context, int64, string, string) (User, error)
 	CreateProject(context.Context, string, string, string, int64, string, string, string) (Project, error)
 	ListProjects(context.Context, string) ([]Project, error)
 	GetProject(context.Context, string, string) (Project, error)

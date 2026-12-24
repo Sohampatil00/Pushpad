@@ -9,7 +9,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Sohampatil00/Pushpad/internal/auth"
 	"github.com/Sohampatil00/Pushpad/internal/config"
+	"github.com/Sohampatil00/Pushpad/internal/github"
 	"github.com/Sohampatil00/Pushpad/internal/httpapi"
 	"github.com/Sohampatil00/Pushpad/internal/store"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -44,7 +46,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	server := &http.Server{Addr: cfg.HTTPAddr, Handler: (&httpapi.Server{Store: repository, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain, Logger: logger}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	var authService *auth.Service
+	if cfg.GitHubClientID != "" && cfg.GitHubClientSecret != "" {
+		authService = auth.New(github.NewHTTPClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.GitHubCallbackURL), repository)
+	}
+	server := &http.Server{Addr: cfg.HTTPAddr, Handler: (&httpapi.Server{Store: repository, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain, Logger: logger, Auth: authService, WebhookBaseURL: cfg.GitHubWebhookBaseURL}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		logger.Info("api listening", "addr", cfg.HTTPAddr)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {

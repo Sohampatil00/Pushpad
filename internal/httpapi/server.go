@@ -8,15 +8,18 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Sohampatil00/Pushpad/internal/auth"
 	"github.com/Sohampatil00/Pushpad/internal/github"
 	"github.com/Sohampatil00/Pushpad/internal/store"
 )
 
 type Server struct {
-	Store      store.Repository
-	OwnerID    string
-	BaseDomain string
-	Logger     *slog.Logger
+	Store          store.Repository
+	OwnerID        string
+	BaseDomain     string
+	Logger         *slog.Logger
+	Auth           *auth.Service
+	WebhookBaseURL string
 }
 
 func (s *Server) Handler() http.Handler {
@@ -27,6 +30,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/projects/", s.projectRoutes)
 	mux.HandleFunc("/api/v1/deployments/", s.deploymentRoutes)
 	mux.HandleFunc("/webhooks/github/", s.githubWebhook)
+	mux.HandleFunc("/auth/github/start", s.githubStart)
+	mux.HandleFunc("/auth/github/callback", s.githubCallback)
+	mux.HandleFunc("/auth/logout", s.logout)
+	mux.HandleFunc("/me", s.me)
+	mux.HandleFunc("/api/v1/repositories", s.repositories)
 	return requestLogging(mux, s.Logger)
 }
 
@@ -43,9 +51,10 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
+	ownerID := s.currentOwner(r)
 	switch r.Method {
 	case http.MethodGet:
-		projects, err := s.Store.ListProjects(r.Context(), s.OwnerID)
+		projects, err := s.Store.ListProjects(r.Context(), ownerID)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 			return
@@ -67,10 +76,17 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "name, repository_id, and repository_full_name are required")
 			return
 		}
-		project, err := s.Store.CreateProject(r.Context(), s.OwnerID, s.BaseDomain, input.Name, input.RepositoryID, input.RepositoryFullName, input.Branch, input.HealthPath)
+		project, err := s.Store.CreateProject(r.Context(), ownerID, s.BaseDomain, input.Name, input.RepositoryID, input.RepositoryFullName, input.Branch, input.HealthPath)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 			return
+		}
+		if s.Auth != nil && s.Auth.HasSession(r) {
+			callbackURL := strings.TrimRight(s.WebhookBaseURL, "/") + "/" + project.Slug
+			if err := s.Auth.RegisterWebhook(r.Context(), r, project.RepositoryFullName, callbackURL, project.WebhookSecret); err != nil {
+				writeError(w, http.StatusBadGateway, "WEBHOOK_REGISTRATION_FAILED", "project created but GitHub webhook registration failed")
+				return
+			}
 		}
 		writeJSON(w, http.StatusCreated, project)
 	default:
@@ -79,6 +95,7 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
+	ownerID := s.currentOwner(r)
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/projects/"), "/"), "/")
 	if len(parts) == 0 || parts[0] == "" {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "route not found")
@@ -86,7 +103,7 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	projectID := parts[0]
 	if len(parts) == 1 && r.Method == http.MethodGet {
-		project, err := s.Store.GetProject(r.Context(), s.OwnerID, projectID)
+		project, err := s.Store.GetProject(r.Context(), ownerID, projectID)
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", "project was not found")
 			return
@@ -110,7 +127,7 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 		if input.SourceEventID == "" {
 			input.SourceEventID = "manual-" + r.Header.Get("X-Request-ID")
 		}
-		deployment, err := s.Store.CreateDeployment(r.Context(), s.OwnerID, projectID, input.CommitSHA, input.SourceEventID)
+		deployment, err := s.Store.CreateDeployment(r.Context(), ownerID, projectID, input.CommitSHA, input.SourceEventID)
 		if errors.Is(err, store.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", "project was not found")
 			return
@@ -126,13 +143,14 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deploymentRoutes(w http.ResponseWriter, r *http.Request) {
+	ownerID := s.currentOwner(r)
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/deployments/"), "/"), "/")
 	if len(parts) == 0 || parts[0] == "" || r.Method != http.MethodGet {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "route not found")
 		return
 	}
 	deploymentID := parts[0]
-	deployment, err := s.Store.GetDeployment(r.Context(), s.OwnerID, deploymentID)
+	deployment, err := s.Store.GetDeployment(r.Context(), ownerID, deploymentID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "DEPLOYMENT_NOT_FOUND", "deployment was not found")
 		return
@@ -218,6 +236,84 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true, "deployment_id": deployment.ID})
+}
+
+func (s *Server) currentOwner(r *http.Request) string {
+	if s.Auth != nil {
+		if session, ok := s.Auth.SessionFromRequest(r); ok {
+			return session.UserID
+		}
+	}
+	return s.OwnerID
+}
+
+func (s *Server) githubStart(w http.ResponseWriter, r *http.Request) {
+	if s.Auth == nil {
+		writeError(w, http.StatusNotImplemented, "OAUTH_NOT_CONFIGURED", "GitHub OAuth is not configured")
+		return
+	}
+	_, authorizationURL, err := s.Auth.Begin()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "OAUTH_START_FAILED", "could not start GitHub OAuth")
+		return
+	}
+	http.Redirect(w, r, authorizationURL, http.StatusFound)
+}
+
+func (s *Server) githubCallback(w http.ResponseWriter, r *http.Request) {
+	if s.Auth == nil {
+		writeError(w, http.StatusNotImplemented, "OAUTH_NOT_CONFIGURED", "GitHub OAuth is not configured")
+		return
+	}
+	if oauthError := r.URL.Query().Get("error"); oauthError != "" {
+		writeError(w, http.StatusUnauthorized, "OAUTH_DENIED", "GitHub OAuth was denied")
+		return
+	}
+	sessionToken, user, err := s.Auth.Complete(r.Context(), r.URL.Query().Get("state"), r.URL.Query().Get("code"))
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "OAUTH_CALLBACK_FAILED", "GitHub OAuth callback failed")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: sessionToken, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
+	writeJSON(w, http.StatusOK, map[string]any{"id": user.ID, "login": user.Login, "avatar_url": user.AvatarURL})
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if s.Auth != nil {
+		s.Auth.Logout(r)
+	}
+	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: "", Path: "/", HttpOnly: true, MaxAge: -1})
+	writeJSON(w, http.StatusOK, map[string]bool{"logged_out": true})
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	if s.Auth == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
+		return
+	}
+	session, ok := s.Auth.SessionFromRequest(r)
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"authenticated": true, "user_id": session.UserID})
+}
+
+func (s *Server) repositories(w http.ResponseWriter, r *http.Request) {
+	if s.Auth == nil {
+		writeError(w, http.StatusNotImplemented, "OAUTH_NOT_CONFIGURED", "GitHub OAuth is not configured")
+		return
+	}
+	repositories, authenticated, err := s.Auth.Repositories(r.Context(), r)
+	if !authenticated {
+		writeError(w, http.StatusUnauthorized, "AUTHENTICATION_REQUIRED", "GitHub login is required")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "GITHUB_API_FAILED", "could not list GitHub repositories")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"repositories": repositories})
 }
 
 func decodeJSON(r *http.Request, target any) error {

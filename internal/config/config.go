@@ -14,6 +14,10 @@ type Config struct {
 	StorageMode          string
 	PostgresDriver       string
 	BaseDomain           string
+	GitHubClientID       string
+	GitHubClientSecret   string
+	GitHubCallbackURL    string
+	GitHubWebhookBaseURL string
 	LocalUserID          string
 	BuildTimeoutSeconds  int
 	HealthTimeoutSeconds int
@@ -29,6 +33,10 @@ func Load() (Config, error) {
 		StorageMode:          envOr("STORAGE_MODE", "memory"),
 		PostgresDriver:       envOr("POSTGRES_DRIVER", "pgx"),
 		BaseDomain:           envOr("BASE_DOMAIN", "pushpad.local"),
+		GitHubClientID:       envOr("GITHUB_CLIENT_ID", ""),
+		GitHubClientSecret:   envOr("GITHUB_CLIENT_SECRET", ""),
+		GitHubCallbackURL:    envOr("GITHUB_CALLBACK_URL", "http://127.0.0.1:8080/auth/github/callback"),
+		GitHubWebhookBaseURL: envOr("GITHUB_WEBHOOK_BASE_URL", "http://127.0.0.1:8080/webhooks/github"),
 		LocalUserID:          envOr("LOCAL_USER_ID", "00000000-0000-0000-0000-000000000001"),
 		MaxCPU:               envOr("MAX_CPU", "1"),
 		BuildTimeoutSeconds:  intEnvOr("BUILD_TIMEOUT_SECONDS", 900),

@@ -40,6 +40,12 @@ func (s *PostgresStore) Migrate(ctx context.Context, path string) error {
 	return nil
 }
 
+func (s *PostgresStore) UpsertGitHubUser(ctx context.Context, githubUserID int64, login, avatarURL string) (User, error) {
+	var user User
+	err := s.DB.QueryRowContext(ctx, `INSERT INTO users (github_user_id,login,avatar_url) VALUES ($1,$2,$3) ON CONFLICT (github_user_id) DO UPDATE SET login=EXCLUDED.login,avatar_url=EXCLUDED.avatar_url,updated_at=now() RETURNING id,github_user_id,login,COALESCE(avatar_url,'')`, githubUserID, login, avatarURL).Scan(&user.ID, &user.GitHubUserID, &user.Login, &user.AvatarURL)
+	return user, err
+}
+
 func (s *PostgresStore) CreateProject(ctx context.Context, ownerID, baseDomain, name string, repositoryID int64, repositoryFullName, branch, healthPath string) (Project, error) {
 	slug := makeSlug(name)
 	if !slugPattern.MatchString(slug) {

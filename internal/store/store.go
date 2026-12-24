@@ -25,6 +25,7 @@ var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 type Store struct {
 	mu          sync.RWMutex
 	projects    map[string]Project
+	users       map[int64]User
 	deployments map[string]Deployment
 	jobs        map[string]Job
 	logs        map[string][]Log
@@ -32,7 +33,7 @@ type Store struct {
 }
 
 func New() *Store {
-	return &Store{projects: make(map[string]Project), deployments: make(map[string]Deployment), jobs: make(map[string]Job), logs: make(map[string][]Log), events: make(map[string]struct{})}
+	return &Store{projects: make(map[string]Project), users: make(map[int64]User), deployments: make(map[string]Deployment), jobs: make(map[string]Job), logs: make(map[string][]Log), events: make(map[string]struct{})}
 }
 
 // Open currently returns the local store. The database URL is accepted now so
@@ -48,6 +49,18 @@ func (s *Store) Migrate(_ context.Context, path string) error {
 		return fmt.Errorf("migration file %s is unavailable: %w", path, err)
 	}
 	return nil
+}
+
+func (s *Store) UpsertGitHubUser(_ context.Context, githubUserID int64, login, avatarURL string) (User, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.users[githubUserID]
+	if !ok {
+		user = User{ID: newID(), GitHubUserID: githubUserID}
+	}
+	user.Login, user.AvatarURL = login, avatarURL
+	s.users[githubUserID] = user
+	return user, nil
 }
 
 func (s *Store) CreateProject(_ context.Context, ownerID, baseDomain, name string, repositoryID int64, repositoryFullName, branch, healthPath string) (Project, error) {
