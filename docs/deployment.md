@@ -179,9 +179,9 @@ KUBERNETES_REGISTRY=ghcr.io/your-user
 STORAGE_MODE=postgres
 ```
 
-The worker process needs Kubernetes credentials through the normal kubeconfig or in-cluster service-account mechanism and must have permission to create, get, list, watch, delete, and read logs for Jobs, Deployments, and Services. The current build path supports public repositories and assumes the registry is already authenticated. Before public or multi-tenant use, add namespace-per-tenant isolation, image-pull secrets, quotas, network policies, Pod Security Admission, private-repository credentials, cleanup controllers, and an ingress adapter.
+The worker process needs Kubernetes credentials through the normal kubeconfig or in-cluster service-account mechanism and must have permission to create, get, list, watch, delete, and read logs for Jobs, Deployments, Services, and Ingresses. The current build path supports public repositories and assumes the registry is already authenticated. Before public or multi-tenant use, add namespace-per-tenant isolation, image-pull secrets, quotas, network policies, Pod Security Admission, private-repository credentials, and cleanup controllers.
 
-Nginx routing is intentionally disabled in Kubernetes mode because the current Nginx adapter targets host-published Docker ports. Kubernetes deployments should be reached through a future Ingress/Gateway adapter; enabling `NGINX_ENABLED` with `RUNTIME=kubernetes` produces a warning and does not install a misleading host-port route.
+Kubernetes promotion applies an Nginx Ingress rule from the project domain to the deployment Service. An Nginx Ingress Controller must already be installed in the cluster. The Docker/Nginx host-port router remains separate; enabling `NGINX_ENABLED` with `RUNTIME=kubernetes` produces a warning and uses the Kubernetes Ingress adapter instead.
 
 ### Terraform module/resource design
 

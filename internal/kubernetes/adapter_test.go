@@ -92,3 +92,32 @@ func TestKubernetesRuntimeBuildAndStartUseKubectl(t *testing.T) {
 		t.Fatalf("unexpected runtime calls: applied=%d commands=%v logs=%q", len(applied), commands, logs.String())
 	}
 }
+
+func TestGenerateIngressTargetsDeploymentService(t *testing.T) {
+	manifest, err := GenerateIngress(IngressSpec{
+		Namespace: "pushpad", Name: "pushpad-deployment-1", Domain: "demo-app.pushpad.local",
+		ServiceName: "pushpad-deployment-1", ServicePort: 8080, ClassName: "nginx",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"kind: Ingress", "host: demo-app.pushpad.local", "name: pushpad-deployment-1", "number: 8080"} {
+		if !strings.Contains(manifest, expected) {
+			t.Fatalf("ingress manifest missing %q: %s", expected, manifest)
+		}
+	}
+}
+
+func TestIngressRouterPromotesDeployment(t *testing.T) {
+	var applied string
+	router := &IngressRouter{Namespace: "pushpad", ClassName: "nginx", ApplyExec: func(_ context.Context, manifest string) error {
+		applied = manifest
+		return nil
+	}}
+	if err := router.PromoteDeployment(context.Background(), "demo-app.pushpad.local", "deployment-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(applied, "serviceName") && !strings.Contains(applied, "name: pushpad-deployment-1") {
+		t.Fatalf("unexpected ingress: %s", applied)
+	}
+}

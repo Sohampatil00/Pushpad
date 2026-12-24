@@ -30,6 +30,10 @@ type Router interface {
 	Promote(context.Context, string, int) error
 }
 
+type DeploymentRouter interface {
+	PromoteDeployment(context.Context, string, string) error
+}
+
 func New(storeInstance store.Repository, checkout deploy.Source, runtime deploy.Runtime, health deploy.HealthChecker) *Service {
 	return &Service{Store: storeInstance, Checkout: checkout, Runtime: runtime, Health: health, Lease: 15 * time.Minute}
 }
@@ -100,7 +104,13 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	if s.Router != nil {
-		if err := s.Router.Promote(ctx, project.Domain, 49152); err != nil {
+		var routeErr error
+		if deploymentRouter, ok := s.Router.(DeploymentRouter); ok {
+			routeErr = deploymentRouter.PromoteDeployment(ctx, project.Domain, deployment.ID)
+		} else {
+			routeErr = s.Router.Promote(ctx, project.Domain, 49152)
+		}
+		if routeErr != nil {
 			_ = s.Store.AppendLog(ctx, deployment.ID, "system", "reverse proxy promotion failed")
 			_ = s.Store.UpdateDeploymentStatus(ctx, deployment.ID, "failed", "ROUTER_PROMOTION_FAILED", "The deployment could not be routed")
 			_ = s.Store.CompleteJob(ctx, job.ID, true, "router promotion failed")
@@ -126,6 +136,7 @@ func KubernetesService(storeInstance store.Repository, namespace, imagePrefix st
 	runtime.Namespace = namespace
 	service := New(storeInstance, source.NewGit(), runtime, noopHealthChecker{})
 	service.ImagePrefix = strings.TrimSuffix(imagePrefix, "/")
+	service.Router = kubernetes.NewIngressRouter(namespace)
 	return service
 }
 

@@ -35,7 +35,7 @@ Consumes jobs, checks out a commit, builds an image, starts a candidate containe
 
 ### Runtime adapters
 
-The deployment service depends on a small runtime contract rather than Docker commands. Docker is the default local adapter. Kubernetes uses a Kaniko Job for image builds and a Deployment/Service pair for application runtime. This keeps worker orchestration, state transitions, logs, and promotion independent of the execution platform.
+The deployment service depends on a small runtime contract rather than Docker commands. Docker is the default local adapter. Kubernetes uses a Kaniko Job for image builds, a Deployment/Service pair for application runtime, and an Ingress adapter for subdomain promotion. This keeps worker orchestration, state transitions, logs, and promotion independent of the execution platform.
 
 ### Router
 

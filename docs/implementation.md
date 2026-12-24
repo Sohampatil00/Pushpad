@@ -133,6 +133,7 @@ The current verified slice includes:
 - Shared runtime contract used by both Docker and Kubernetes workers.
 - Kubernetes build Jobs using Kaniko, pinned public GitHub commits, and streamed `kubectl logs`.
 - Kubernetes application Deployment/Service creation with readiness waits and security defaults.
+- Kubernetes Ingress promotion from project subdomain to the active Service.
 
 ### Runtime selection
 

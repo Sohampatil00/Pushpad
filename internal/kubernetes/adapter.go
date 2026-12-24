@@ -12,6 +12,7 @@ import (
 )
 
 var namePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+var ingressDomainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$`)
 
 type DeploymentSpec struct {
 	Namespace     string
@@ -30,6 +31,7 @@ type DeploymentSpec struct {
 type Executor func(context.Context, string, ...string) ([]byte, error)
 type ManifestExecutor func(context.Context, string) ([]byte, error)
 type StreamExecutor func(context.Context, io.Writer, string, ...string) error
+type IngressApplyExecutor func(context.Context, string) error
 
 type Adapter struct {
 	Exec       Executor
@@ -308,6 +310,99 @@ func (a *Adapter) DeleteDeployment(ctx context.Context, namespace, name string) 
 	}
 	_, err := a.Exec(ctx, "kubectl", "delete", "deployment", name, "-n", namespace, "--ignore-not-found=true")
 	return err
+}
+
+// IngressRouter promotes a Kubernetes Service by applying an Ingress rule.
+// It is intentionally separate from the Docker/Nginx router because Kubernetes
+// traffic is addressed by Service DNS, not a host-published port.
+type IngressRouter struct {
+	Namespace string
+	ClassName string
+	ApplyExec IngressApplyExecutor
+}
+
+func NewIngressRouter(namespace string) *IngressRouter {
+	return &IngressRouter{Namespace: namespace, ClassName: "nginx", ApplyExec: func(ctx context.Context, manifest string) error {
+		command := exec.CommandContext(ctx, "kubectl", "apply", "-f", "-")
+		command.Stdin = strings.NewReader(manifest)
+		_, err := command.CombinedOutput()
+		return err
+	}}
+}
+
+func (r *IngressRouter) Promote(context.Context, string, int) error {
+	return fmt.Errorf("Kubernetes ingress promotion requires a deployment ID")
+}
+
+func (r *IngressRouter) PromoteDeployment(ctx context.Context, domain, deploymentID string) error {
+	namespace := r.Namespace
+	if namespace == "" {
+		namespace = "default"
+	}
+	serviceName := "pushpad-" + deploymentID
+	manifest, err := GenerateIngress(IngressSpec{Namespace: namespace, Name: "pushpad-" + deploymentID, Domain: domain, ServiceName: serviceName, ServicePort: 8080, ClassName: r.ClassName})
+	if err != nil {
+		return err
+	}
+	if r.ApplyExec == nil {
+		return fmt.Errorf("Kubernetes ingress apply executor is not configured")
+	}
+	return r.ApplyExec(ctx, manifest)
+}
+
+type IngressSpec struct {
+	Namespace   string
+	Name        string
+	Domain      string
+	ServiceName string
+	ServicePort int
+	ClassName   string
+}
+
+func GenerateIngress(spec IngressSpec) (string, error) {
+	if err := validateName(spec.Namespace, "namespace"); err != nil {
+		return "", err
+	}
+	if err := validateName(spec.Name, "ingress name"); err != nil {
+		return "", err
+	}
+	if err := validateName(spec.ServiceName, "service name"); err != nil {
+		return "", err
+	}
+	if !ingressDomainPattern.MatchString(spec.Domain) || strings.Contains(spec.Domain, "..") {
+		return "", fmt.Errorf("invalid ingress domain")
+	}
+	if spec.ServicePort < 1 || spec.ServicePort > 65535 {
+		return "", fmt.Errorf("invalid service port")
+	}
+	className := spec.ClassName
+	if className == "" {
+		className = "nginx"
+	}
+	if err := validateName(className, "ingress class"); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: %s
+  namespace: %s
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+spec:
+  ingressClassName: %s
+  rules:
+    - host: %s
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: %s
+                port:
+                  number: %d
+`, spec.Name, spec.Namespace, className, spec.Domain, spec.ServiceName, spec.ServicePort), nil
 }
 
 func validateName(value, field string) error {
