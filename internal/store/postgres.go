@@ -145,6 +145,34 @@ func (s *PostgresStore) GetDeploymentByID(ctx context.Context, deploymentID stri
 	return s.getDeployment(ctx, `SELECT id,project_id,commit_sha,source_event_id,status,image_ref,container_id,failure_code,failure_message,created_at,started_at,finished_at FROM deployments WHERE id=$1`, deploymentID)
 }
 
+func (s *PostgresStore) ListDeployments(ctx context.Context, ownerID, projectID string) ([]Deployment, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT d.id,d.project_id,d.commit_sha,d.source_event_id,d.status,d.image_ref,d.container_id,d.failure_code,d.failure_message,d.created_at,d.started_at,d.finished_at FROM deployments d JOIN projects p ON p.id=d.project_id WHERE p.id=$1 AND p.owner_id=$2 ORDER BY d.created_at DESC`, projectID, ownerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]Deployment, 0)
+	for rows.Next() {
+		var deployment Deployment
+		if err := scanDeployment(rows, &deployment); err != nil {
+			return nil, err
+		}
+		result = append(result, deployment)
+	}
+	return result, rows.Err()
+}
+
+func (s *PostgresStore) RequestRollback(ctx context.Context, ownerID, deploymentID string) (Deployment, error) {
+	target, err := s.GetDeployment(ctx, ownerID, deploymentID)
+	if err != nil {
+		return Deployment{}, err
+	}
+	if target.Status != "promoted" && target.Status != "superseded" && target.Status != "rolled_back" {
+		return Deployment{}, errors.New("only a successful deployment can be rolled back")
+	}
+	return s.CreateDeployment(ctx, ownerID, target.ProjectID, target.CommitSHA, "rollback-"+target.ID+"-"+newID())
+}
+
 func (s *PostgresStore) getDeployment(ctx context.Context, query string, args ...any) (Deployment, error) {
 	var deployment Deployment
 	err := scanDeployment(s.DB.QueryRowContext(ctx, query, args...), &deployment)

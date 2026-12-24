@@ -1,5 +1,6 @@
 const $ = (selector) => document.querySelector(selector);
 let selectedDeployment = null;
+const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[character]));
 
 function notice(message, kind = 'success') {
   const element = $('#notice');
@@ -36,9 +37,28 @@ async function loadProjects() {
     const data = await request('/api/v1/projects');
     const container = $('#projects');
     if (!data.projects.length) { container.innerHTML = '<div class="empty-state">No projects yet.</div>'; return; }
-    container.innerHTML = data.projects.map(project => `<div class="project"><div class="project-title"><strong>${project.name}</strong><span class="badge">${project.branch}</span></div><small>${project.repository_full_name} · <a class="muted" href="http://${project.domain}" target="_blank">${project.domain}</a></small><div style="display:flex;gap:.5rem;margin-top:.7rem"><input id="sha-${project.id}" placeholder="40-character commit SHA"><button class="button ghost" data-deploy="${project.id}">Deploy</button></div></div>`).join('');
+    container.innerHTML = data.projects.map(project => `<div class="project"><div class="project-title"><strong>${escapeHtml(project.name)}</strong><span class="badge">${escapeHtml(project.branch)}</span></div><small>${escapeHtml(project.repository_full_name)} · <a class="muted" href="http://${encodeURIComponent(project.domain)}" target="_blank">${escapeHtml(project.domain)}</a></small><div style="display:flex;gap:.5rem;margin-top:.7rem"><input id="sha-${project.id}" placeholder="40-character commit SHA"><button class="button ghost" data-deploy="${project.id}">Deploy</button></div><div id="history-${project.id}" class="history muted">Loading deployment history…</div></div>`).join('');
     document.querySelectorAll('[data-deploy]').forEach(button => button.addEventListener('click', () => deploy(button.dataset.deploy)));
+    await Promise.all(data.projects.map(project => loadDeploymentHistory(project.id)));
+    document.querySelectorAll('[data-rollback]').forEach(button => button.addEventListener('click', () => rollback(button.dataset.rollback)));
   } catch (error) { $('#projects').innerHTML = `<div class="empty-state">${error.message}</div>`; }
+}
+
+async function loadDeploymentHistory(projectID) {
+  const element = $(`#history-${projectID}`);
+  try {
+    const data = await request(`/api/v1/projects/${projectID}/deployments`);
+    if (!data.deployments.length) { element.textContent = 'No deployments yet.'; return; }
+    element.innerHTML = data.deployments.slice(0, 5).map(deployment => {
+      const canRollback = ['promoted', 'superseded', 'rolled_back'].includes(deployment.status);
+      return `<div class="history-row"><span><strong>${escapeHtml(deployment.status)}</strong> · ${escapeHtml(deployment.commit_sha.slice(0, 8))}</span>${canRollback ? `<button class="button ghost" data-rollback="${deployment.id}">Rollback</button>` : ''}</div>`;
+    }).join('');
+  } catch (error) { element.textContent = error.message; }
+}
+
+async function rollback(deploymentID) {
+  try { const deployment = await request(`/api/v1/deployments/${deploymentID}/rollback`, { method: 'POST' }); selectedDeployment = deployment.id; notice('Rollback queued.'); await loadProjects(); pollDeployment(); }
+  catch (error) { notice(error.message, 'error'); }
 }
 
 async function deploy(projectID) {

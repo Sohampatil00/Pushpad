@@ -117,6 +117,19 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, project)
 		return
 	}
+	if len(parts) == 2 && parts[1] == "deployments" && r.Method == http.MethodGet {
+		deploymentsList, err := s.Store.ListDeployments(r.Context(), ownerID, projectID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", "project was not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"deployments": deploymentsList})
+		return
+	}
 	if len(parts) == 2 && parts[1] == "deployments" && r.Method == http.MethodPost {
 		var input struct {
 			CommitSHA     string `json:"commit_sha"`
@@ -147,11 +160,28 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deploymentRoutes(w http.ResponseWriter, r *http.Request) {
 	ownerID := s.currentOwner(r)
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/deployments/"), "/"), "/")
-	if len(parts) == 0 || parts[0] == "" || r.Method != http.MethodGet {
+	if len(parts) == 0 || parts[0] == "" {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "route not found")
 		return
 	}
 	deploymentID := parts[0]
+	if len(parts) == 2 && parts[1] == "rollback" && r.Method == http.MethodPost {
+		deployment, err := s.Store.RequestRollback(r.Context(), ownerID, deploymentID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "DEPLOYMENT_NOT_FOUND", "deployment was not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "ROLLBACK_NOT_ALLOWED", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusAccepted, deployment)
+		return
+	}
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+		return
+	}
 	deployment, err := s.Store.GetDeployment(r.Context(), ownerID, deploymentID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "DEPLOYMENT_NOT_FOUND", "deployment was not found")

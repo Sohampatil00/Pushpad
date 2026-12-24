@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -183,6 +184,34 @@ func (s *Store) GetDeployment(_ context.Context, ownerID, deploymentID string) (
 	return deployment, nil
 }
 
+func (s *Store) ListDeployments(_ context.Context, ownerID, projectID string) ([]Deployment, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	project, ok := s.projects[projectID]
+	if !ok || project.OwnerID != ownerID {
+		return nil, ErrNotFound
+	}
+	deploymentsList := make([]Deployment, 0)
+	for _, deployment := range s.deployments {
+		if deployment.ProjectID == projectID {
+			deploymentsList = append(deploymentsList, deployment)
+		}
+	}
+	sort.Slice(deploymentsList, func(i, j int) bool { return deploymentsList[i].CreatedAt.After(deploymentsList[j].CreatedAt) })
+	return deploymentsList, nil
+}
+
+func (s *Store) RequestRollback(ctx context.Context, ownerID, deploymentID string) (Deployment, error) {
+	target, err := s.GetDeployment(ctx, ownerID, deploymentID)
+	if err != nil {
+		return Deployment{}, err
+	}
+	if target.Status != "promoted" && target.Status != "superseded" && target.Status != "rolled_back" {
+		return Deployment{}, errors.New("only a successful deployment can be rolled back")
+	}
+	return s.CreateDeployment(ctx, ownerID, target.ProjectID, target.CommitSHA, "rollback-"+target.ID+"-"+newID())
+}
+
 func (s *Store) ClaimNextJob(_ context.Context, lease time.Duration) (Job, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -246,6 +275,21 @@ func (s *Store) UpdateDeploymentStatus(_ context.Context, deploymentID, nextStat
 		deployment.FailureMessage = &failureMessage
 	}
 	s.deployments[deploymentID] = deployment
+	if nextStatus == "promoted" {
+		project, ok := s.projects[deployment.ProjectID]
+		if ok {
+			for id, previous := range s.deployments {
+				if id != deploymentID && previous.ProjectID == deployment.ProjectID && previous.Status == "promoted" {
+					previous.Status = "superseded"
+					previous.FinishedAt = &now
+					s.deployments[id] = previous
+				}
+			}
+			activeID := deployment.ID
+			project.ActiveDeploymentID = &activeID
+			s.projects[project.ID] = project
+		}
+	}
 	return nil
 }
 

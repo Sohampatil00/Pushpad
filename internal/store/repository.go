@@ -17,6 +17,8 @@ type Repository interface {
 	GetProjectByID(context.Context, string) (Project, error)
 	GetProjectBySlug(context.Context, string) (Project, error)
 	CreateDeployment(context.Context, string, string, string, string) (Deployment, error)
+	ListDeployments(context.Context, string, string) ([]Deployment, error)
+	RequestRollback(context.Context, string, string) (Deployment, error)
 	GetDeployment(context.Context, string, string) (Deployment, error)
 	GetDeploymentByID(context.Context, string) (Deployment, error)
 	ClaimNextJob(context.Context, time.Duration) (Job, bool)
