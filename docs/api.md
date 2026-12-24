@@ -84,8 +84,11 @@ Ignored branch or duplicate delivery:
 |---|---|---|
 | GET | `/projects/{projectId}/metrics` | Recent resource samples |
 | GET | `/projects/{projectId}/health` | Active deployment health |
+| GET | `/metrics` | Prometheus-compatible API process metrics |
 
 The metrics response contains CPU percentage, memory used/limit, uptime seconds, health status, and sample timestamp. The monitor process samples promoted containers every 15 seconds in the default setup.
+
+Deployment log streaming uses SSE. Clients may send `Last-Event-ID` or `?after=<sequence>` to resume without replaying earlier log records. The stream emits `log` events and a final `deployment` event when the deployment reaches a terminal state.
 
 ## 6. Error format
 

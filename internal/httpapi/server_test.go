@@ -112,6 +112,41 @@ func TestQueuedDeploymentCanBeCancelled(t *testing.T) {
 	}
 }
 
+func TestDeploymentLogStreamEmitsLogsAndTerminalState(t *testing.T) {
+	server := &Server{Store: store.New(), OwnerID: "local-user", BaseDomain: "pushpad.local"}
+	project, err := server.Store.CreateProject(nil, "local-user", "pushpad.local", "stream-app", 123, "soham/stream-app", "main", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment, err := server.Store.CreateDeployment(nil, "local-user", project.ID, strings.Repeat("a", 40), "stream-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Store.AppendLog(nil, deployment.ID, "stdout", "build complete"); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Store.UpdateDeploymentStatus(nil, deployment.ID, "building", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Store.UpdateDeploymentStatus(nil, deployment.ID, "failed", "BUILD_FAILED", "failed"); err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/deployments/"+deployment.ID+"/logs/stream", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "event: log") || !strings.Contains(response.Body.String(), "build complete") || !strings.Contains(response.Body.String(), `"status":"failed"`) {
+		t.Fatalf("unexpected SSE response: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestPrometheusMetricsEndpoint(t *testing.T) {
+	server := &Server{Store: store.New(), OwnerID: "local-user"}
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "pushpad_go_goroutines") {
+		t.Fatalf("unexpected metrics response: %d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestGitHubWebhookVerifiesAndDeduplicates(t *testing.T) {
 	server := &Server{Store: store.New(), OwnerID: "local-user", BaseDomain: "pushpad.local"}
 	project, err := server.Store.CreateProject(nil, "local-user", "pushpad.local", "demo-app", 123, "soham/demo-app", "main", "/")

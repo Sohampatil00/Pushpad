@@ -3,11 +3,14 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Sohampatil00/Pushpad/internal/auth"
 	"github.com/Sohampatil00/Pushpad/internal/github"
@@ -23,12 +26,14 @@ type Server struct {
 	Auth           *auth.Service
 	WebhookBaseURL string
 	SecureCookies  bool
+	startedAt      time.Time
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.health)
 	mux.HandleFunc("/readyz", s.ready)
+	mux.HandleFunc("/metrics", s.metrics)
 	mux.HandleFunc("/api/v1/projects", s.projects)
 	mux.HandleFunc("/api/v1/projects/", s.projectRoutes)
 	mux.HandleFunc("/api/v1/deployments/", s.deploymentRoutes)
@@ -40,6 +45,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/repositories", s.repositories)
 	mux.Handle("/", web.Handler())
 	return requestLogging(rateLimited(csrfProtected(mux)), s.Logger)
+}
+
+func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
+	var memory runtime.MemStats
+	runtime.ReadMemStats(&memory)
+	started := s.startedAt
+	if started.IsZero() {
+		started = time.Now()
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	fmt.Fprintf(w, "# HELP pushpad_process_uptime_seconds API process uptime in seconds.\n# TYPE pushpad_process_uptime_seconds gauge\npushpad_process_uptime_seconds %.0f\n", time.Since(started).Seconds())
+	fmt.Fprintf(w, "# HELP pushpad_go_memory_alloc_bytes Go heap bytes currently allocated.\n# TYPE pushpad_go_memory_alloc_bytes gauge\npushpad_go_memory_alloc_bytes %d\n", memory.Alloc)
+	fmt.Fprintf(w, "# HELP pushpad_go_goroutines Number of goroutines.\n# TYPE pushpad_go_goroutines gauge\npushpad_go_goroutines %d\n", runtime.NumGoroutine())
 }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
@@ -237,11 +255,79 @@ func (s *Server) deploymentRoutes(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"logs": logs})
 		return
 	}
+	if len(parts) == 3 && parts[1] == "logs" && parts[2] == "stream" {
+		s.streamLogs(w, r, ownerID, deploymentID)
+		return
+	}
 	if len(parts) != 1 {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "route not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, deployment)
+}
+
+func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request, ownerID, deploymentID string) {
+	if _, err := s.Store.GetDeployment(r.Context(), ownerID, deploymentID); errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "DEPLOYMENT_NOT_FOUND", "deployment was not found")
+		return
+	} else if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "SSE_UNSUPPORTED", "streaming is not supported")
+		return
+	}
+	lastSequence := int64(0)
+	if value := r.Header.Get("Last-Event-ID"); value != "" {
+		lastSequence, _ = strconv.ParseInt(value, 10, 64)
+	}
+	if value := r.URL.Query().Get("after"); value != "" {
+		lastSequence, _ = strconv.ParseInt(value, 10, 64)
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		logs, err := s.Store.Logs(r.Context(), deploymentID)
+		if err != nil {
+			return
+		}
+		for _, entry := range logs {
+			if entry.SequenceNo <= lastSequence {
+				continue
+			}
+			payload, _ := json.Marshal(entry)
+			fmt.Fprintf(w, "id: %d\nevent: log\ndata: %s\n\n", entry.SequenceNo, payload)
+			lastSequence = entry.SequenceNo
+			flusher.Flush()
+		}
+		deployment, err := s.Store.GetDeployment(r.Context(), ownerID, deploymentID)
+		if err != nil {
+			return
+		}
+		if isTerminalDeployment(deployment.Status) {
+			fmt.Fprintf(w, "event: deployment\ndata: {\"status\":%q}\n\n", deployment.Status)
+			flusher.Flush()
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func isTerminalDeployment(status string) bool {
+	switch status {
+	case "promoted", "superseded", "failed", "cancelled", "rolled_back":
+		return true
+	}
+	return false
 }
 
 func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
