@@ -1,0 +1,183 @@
+# Deployment Guide
+
+## 1. Local development
+
+Prerequisites: Go, Docker, PostgreSQL, Git, and a GitHub OAuth application for callback testing.
+
+Recommended local services:
+
+- API on `localhost:8080`.
+- Worker in a separate process.
+- PostgreSQL on `localhost:5432`.
+- Nginx on `localhost:80`.
+- Wildcard local DNS through `/etc/hosts`, a local DNS resolver, or a tunnel.
+
+Use environment variables such as:
+
+```text
+PUSHPAD_DATABASE_URL
+PUSHPAD_SESSION_SECRET
+PUSHPAD_GITHUB_CLIENT_ID
+PUSHPAD_GITHUB_CLIENT_SECRET
+PUSHPAD_GITHUB_CALLBACK_URL
+PUSHPAD_BASE_DOMAIN
+PUSHPAD_DOCKER_SOCKET
+```
+
+Do not commit real values. A future repository should include `.env.example`, not `.env`.
+
+### `.env.example` reference
+
+```dotenv
+APP_ENV=development
+HTTP_ADDR=:8080
+BASE_DOMAIN=pushpad.local
+DATABASE_URL=postgres://pushpad:pushpad@localhost:5432/pushpad?sslmode=disable
+SESSION_SECRET=replace-with-at-least-32-random-bytes
+ENCRYPTION_KEY=replace-with-32-byte-key
+GITHUB_CLIENT_ID=replace-me
+GITHUB_CLIENT_SECRET=replace-me
+GITHUB_CALLBACK_URL=http://localhost:8080/auth/github/callback
+GITHUB_WEBHOOK_BASE_URL=http://localhost:8080/webhooks/github
+DOCKER_HOST=unix:///var/run/docker.sock
+BUILD_TIMEOUT_SECONDS=900
+HEALTH_TIMEOUT_SECONDS=60
+MAX_CPU=1
+MAX_MEMORY_MB=512
+LOG_RETENTION_DAYS=14
+NGINX_CONFIG_DIR=./.local/nginx/conf.d
+```
+
+The application must fail fast when required production values are missing. Development defaults must never be reused automatically in staging or production.
+
+## 2. Docker Compose staging
+
+Compose should run the API, worker, PostgreSQL, Nginx, and an optional Redis service on one host. Mount only the directories required for build workspaces and logs. If the worker requires access to Docker, document that the Docker socket is highly privileged and should not be used for an untrusted public installation.
+
+Reference development Compose structure:
+
+```yaml
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: pushpad
+      POSTGRES_USER: pushpad
+      POSTGRES_PASSWORD: pushpad
+    ports: ["5432:5432"]
+    volumes: [pushpad-db:/var/lib/postgresql/data]
+  api:
+    build: .
+    command: ["/app/api"]
+    env_file: .env
+    ports: ["8080:8080"]
+    depends_on: [postgres]
+  worker:
+    build: .
+    command: ["/app/worker"]
+    env_file: .env
+    volumes: [/var/run/docker.sock:/var/run/docker.sock]
+    depends_on: [postgres]
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["80:80"]
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./.local/nginx/conf.d:/etc/nginx/conf.d
+volumes:
+  pushpad-db:
+```
+
+This is for trusted local development only because the worker receives Docker socket access.
+
+## 3. AWS target architecture
+
+For a student-sized staging environment:
+
+- VPC with public and private subnets.
+- Application Load Balancer or Nginx ingress.
+- ECS on EC2 or a small Kubernetes cluster for compute.
+- ECR for images.
+- RDS PostgreSQL or a documented single-node PostgreSQL instance.
+- S3 for retained build artifacts and logs when needed.
+- Route 53 for DNS.
+- ACM for TLS certificates.
+- CloudWatch for platform logs and alarms.
+
+Choose one compute path first. ECS is easier to operate; Kubernetes is more educational but adds substantial operational complexity.
+
+### Terraform module/resource design
+
+```text
+infra/terraform/
+  modules/network/       VPC, subnets, routes, security groups
+  modules/database/      RDS PostgreSQL, subnet group, backups
+  modules/registry/      ECR repositories and lifecycle policy
+  modules/compute/       ECS or Kubernetes resources and IAM
+  modules/observability/ CloudWatch log groups and alarms
+  envs/dev/              dev variables and composition
+  envs/staging/          staging variables and composition
+```
+
+Minimum staging resources are a VPC, private/public subnets, RDS PostgreSQL, ECR, compute resources, CloudWatch logs/alarms, Route 53 records, and ACM TLS. Secrets belong in Secrets Manager or SSM Parameter Store, not Terraform variables or plaintext state.
+
+## 4. Terraform rules
+
+- Keep state in a protected remote backend.
+- Separate `dev`, `staging`, and `prod` variables and state.
+- Never hardcode credentials.
+- Make teardown explicit and documented.
+- Use least-privilege IAM.
+- Tag resources with project, environment, owner, and cost center.
+- Add a cost estimate before creating managed services.
+
+## 5. Release process
+
+1. Run formatting, unit tests, integration tests, and image scanning.
+2. Build immutable API and worker images.
+3. Apply database migrations as a controlled release step.
+4. Deploy control plane and worker.
+5. Run health checks and a canary deployment.
+6. Verify webhook, routing, logs, and rollback.
+7. Record the release commit and rollback procedure.
+
+## 6. Operations checklist
+
+- Back up PostgreSQL and test restoration.
+- Monitor worker queue depth and failed deployment rate.
+- Monitor disk usage from images, workspaces, and logs.
+- Rotate OAuth credentials and encryption keys.
+- Test orphan cleanup.
+- Keep a documented emergency action to disable new deployments.
+- Destroy AWS resources when the learning environment is not in use.
+
+## 7. Nginx configuration
+
+Stable server configuration:
+
+```nginx
+events {}
+http {
+  include /etc/nginx/mime.types;
+  sendfile on;
+  include /etc/nginx/conf.d/*.conf;
+}
+```
+
+Generated project configuration:
+
+```nginx
+upstream pushpad_demo_app { server 127.0.0.1:49152; }
+server {
+  listen 80;
+  server_name demo-app.pushpad.local;
+  location / {
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_pass http://pushpad_demo_app;
+  }
+}
+```
+
+The worker writes a temporary candidate config, runs `nginx -t`, atomically replaces the generated file, and reloads Nginx only after validation. Hostnames must be generated from an allowlist, never inserted as raw user input.
