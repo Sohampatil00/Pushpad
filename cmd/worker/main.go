@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Sohampatil00/Pushpad/internal/config"
+	"github.com/Sohampatil00/Pushpad/internal/router"
 	"github.com/Sohampatil00/Pushpad/internal/store"
 	"github.com/Sohampatil00/Pushpad/internal/worker"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -39,6 +40,9 @@ func main() {
 		os.Exit(1)
 	}
 	service := worker.DefaultService(repository)
+	if cfg.NginxEnabled {
+		service.Router = router.NewNginx(cfg.NginxConfigDir, cfg.NginxMainConfig)
+	}
 	logger.Info("worker is ready", "storage_mode", cfg.StorageMode)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()

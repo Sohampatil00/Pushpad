@@ -23,6 +23,9 @@ type Config struct {
 	HealthTimeoutSeconds int
 	MaxCPU               string
 	MaxMemoryMB          int
+	NginxEnabled         bool
+	NginxConfigDir       string
+	NginxMainConfig      string
 }
 
 func Load() (Config, error) {
@@ -42,6 +45,9 @@ func Load() (Config, error) {
 		BuildTimeoutSeconds:  intEnvOr("BUILD_TIMEOUT_SECONDS", 900),
 		HealthTimeoutSeconds: intEnvOr("HEALTH_TIMEOUT_SECONDS", 60),
 		MaxMemoryMB:          intEnvOr("MAX_MEMORY_MB", 512),
+		NginxEnabled:         envOr("NGINX_ENABLED", "false") == "true",
+		NginxConfigDir:       envOr("NGINX_CONFIG_DIR", "./.local/nginx/conf.d"),
+		NginxMainConfig:      envOr("NGINX_MAIN_CONFIG", "/etc/nginx/nginx.conf"),
 	}
 	if !strings.Contains(c.HTTPAddr, ":") {
 		return Config{}, fmt.Errorf("HTTP_ADDR must contain host and port")

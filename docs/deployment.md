@@ -183,3 +183,13 @@ server {
 ```
 
 The worker writes a temporary candidate config, runs `nginx -t`, atomically replaces the generated file, and reloads Nginx only after validation. Hostnames must be generated from an allowlist, never inserted as raw user input.
+
+Enable routing in the worker with:
+
+```dotenv
+NGINX_ENABLED=true
+NGINX_CONFIG_DIR=./.local/nginx/conf.d
+NGINX_MAIN_CONFIG=/etc/nginx/nginx.conf
+```
+
+In Compose or a server installation, mount `NGINX_CONFIG_DIR` into the Nginx container at `/etc/nginx/conf.d` and ensure the worker can invoke the intended Nginx validation/reload command in its deployment environment.

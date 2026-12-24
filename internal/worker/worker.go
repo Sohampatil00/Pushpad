@@ -19,6 +19,11 @@ type Service struct {
 	Health        deploy.HealthChecker
 	WorkspaceBase string
 	Lease         time.Duration
+	Router        Router
+}
+
+type Router interface {
+	Promote(context.Context, string, int) error
 }
 
 func New(storeInstance store.Repository, checkout deploy.Source, runtime deploy.Runtime, health deploy.HealthChecker) *Service {
@@ -85,6 +90,14 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 	if err := s.Store.SetContainerID(ctx, deployment.ID, result.ContainerID); err != nil {
 		_ = s.Store.CompleteJob(ctx, job.ID, true, "container ID could not be stored")
 		return true, err
+	}
+	if s.Router != nil {
+		if err := s.Router.Promote(ctx, project.Domain, 49152); err != nil {
+			_ = s.Store.AppendLog(ctx, deployment.ID, "system", "reverse proxy promotion failed")
+			_ = s.Store.UpdateDeploymentStatus(ctx, deployment.ID, "failed", "ROUTER_PROMOTION_FAILED", "The deployment could not be routed")
+			_ = s.Store.CompleteJob(ctx, job.ID, true, "router promotion failed")
+			return true, nil
+		}
 	}
 	if err := s.Store.UpdateDeploymentStatus(ctx, deployment.ID, "promoted", "", ""); err != nil {
 		_ = s.Store.CompleteJob(ctx, job.ID, true, "promotion failed")
