@@ -30,11 +30,12 @@ type Store struct {
 	deployments map[string]Deployment
 	jobs        map[string]Job
 	logs        map[string][]Log
+	metrics     map[string][]Metric
 	events      map[string]struct{}
 }
 
 func New() *Store {
-	return &Store{projects: make(map[string]Project), users: make(map[int64]User), deployments: make(map[string]Deployment), jobs: make(map[string]Job), logs: make(map[string][]Log), events: make(map[string]struct{})}
+	return &Store{projects: make(map[string]Project), users: make(map[int64]User), deployments: make(map[string]Deployment), jobs: make(map[string]Job), logs: make(map[string][]Log), metrics: make(map[string][]Metric), events: make(map[string]struct{})}
 }
 
 // Open currently returns the local store. The database URL is accepted now so
@@ -344,6 +345,38 @@ func (w logWriter) Write(data []byte) (int, error) {
 
 func (s *Store) LogWriter(deploymentID string) io.Writer {
 	return logWriter{store: s, deploymentID: deploymentID}
+}
+
+func (s *Store) AppendMetric(_ context.Context, deploymentID string, metric Metric) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.deployments[deploymentID]; !ok {
+		return ErrNotFound
+	}
+	metric.DeploymentID = deploymentID
+	s.metrics[deploymentID] = append(s.metrics[deploymentID], metric)
+	return nil
+}
+
+func (s *Store) Metrics(_ context.Context, ownerID, projectID string, limit int) ([]Metric, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	project, ok := s.projects[projectID]
+	if !ok || project.OwnerID != ownerID {
+		return nil, ErrNotFound
+	}
+	result := make([]Metric, 0)
+	for deploymentID, values := range s.metrics {
+		deployment := s.deployments[deploymentID]
+		if deployment.ProjectID == projectID {
+			result = append(result, values...)
+		}
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].SampledAt.After(result[j].SampledAt) })
+	if limit > 0 && len(result) > limit {
+		result = result[:limit]
+	}
+	return result, nil
 }
 
 var ErrNotFound = errors.New("not found")

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/Sohampatil00/Pushpad/internal/auth"
@@ -128,6 +129,20 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"deployments": deploymentsList})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "metrics" && r.Method == http.MethodGet {
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		metrics, err := s.Store.Metrics(r.Context(), ownerID, projectID, limit)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", "project was not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"metrics": metrics})
 		return
 	}
 	if len(parts) == 2 && parts[1] == "deployments" && r.Method == http.MethodPost {

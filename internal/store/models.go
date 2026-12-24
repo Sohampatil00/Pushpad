@@ -56,3 +56,13 @@ type Log struct {
 	Message      string    `json:"message"`
 	CreatedAt    time.Time `json:"created_at"`
 }
+
+type Metric struct {
+	DeploymentID     string    `json:"deployment_id"`
+	CPUPercent       float64   `json:"cpu_percent"`
+	MemoryBytes      int64     `json:"memory_bytes"`
+	MemoryLimitBytes int64     `json:"memory_limit_bytes"`
+	UptimeSeconds    int64     `json:"uptime_seconds"`
+	Healthy          bool      `json:"healthy"`
+	SampledAt        time.Time `json:"sampled_at"`
+}

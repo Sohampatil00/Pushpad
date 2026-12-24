@@ -45,6 +45,10 @@ func main() {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
+	if err := repository.Migrate(ctx, "migrations/003_runtime_metrics.sql"); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
 
 	var authService *auth.Service
 	if cfg.GitHubClientID != "" && cfg.GitHubClientSecret != "" {

@@ -127,6 +127,8 @@ The current verified slice includes:
 - Embedded dependency-free dashboard for login, repository selection, projects, deployments, and logs.
 - Deployment history and rollback requests from the dashboard.
 - Optional Nginx route generation, validation, atomic config replacement, and reload on promotion.
+- Runtime metrics collection for CPU, memory, uptime, and health samples.
+- Dedicated monitor process and project metrics API.
 
 OAuth sessions are in-memory during this milestone. Production work must move session state and encrypted provider tokens to durable storage before horizontal scaling or public exposure.
 - Deployment state transition rules.

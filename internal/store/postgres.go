@@ -263,6 +263,31 @@ func (s *PostgresStore) LogWriter(deploymentID string) io.Writer {
 	return postgresLogWriter{store: s, deploymentID: deploymentID}
 }
 
+func (s *PostgresStore) AppendMetric(ctx context.Context, deploymentID string, metric Metric) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO deployment_metrics (deployment_id,cpu_percent,memory_bytes,memory_limit_bytes,uptime_seconds,healthy,sampled_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, deploymentID, metric.CPUPercent, metric.MemoryBytes, metric.MemoryLimitBytes, metric.UptimeSeconds, metric.Healthy, metric.SampledAt)
+	return err
+}
+
+func (s *PostgresStore) Metrics(ctx context.Context, ownerID, projectID string, limit int) ([]Metric, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT m.deployment_id,m.cpu_percent,m.memory_bytes,m.memory_limit_bytes,m.uptime_seconds,m.healthy,m.sampled_at FROM deployment_metrics m JOIN deployments d ON d.id=m.deployment_id JOIN projects p ON p.id=d.project_id WHERE p.id=$1 AND p.owner_id=$2 ORDER BY m.sampled_at DESC LIMIT $3`, projectID, ownerID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	metrics := make([]Metric, 0)
+	for rows.Next() {
+		var metric Metric
+		if err := rows.Scan(&metric.DeploymentID, &metric.CPUPercent, &metric.MemoryBytes, &metric.MemoryLimitBytes, &metric.UptimeSeconds, &metric.Healthy, &metric.SampledAt); err != nil {
+			return nil, err
+		}
+		metrics = append(metrics, metric)
+	}
+	return metrics, rows.Err()
+}
+
 type postgresLogWriter struct {
 	store        *PostgresStore
 	deploymentID string

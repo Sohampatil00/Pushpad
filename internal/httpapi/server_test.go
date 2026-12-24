@@ -44,6 +44,11 @@ func TestProjectAndDeploymentAPI(t *testing.T) {
 	if deploymentsResponse.Code != http.StatusOK || !strings.Contains(deploymentsResponse.Body.String(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") {
 		t.Fatalf("unexpected deployment history: %d %s", deploymentsResponse.Code, deploymentsResponse.Body.String())
 	}
+	metricsResponse := httptest.NewRecorder()
+	handler.ServeHTTP(metricsResponse, httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+project.ID+"/metrics", nil))
+	if metricsResponse.Code != http.StatusOK || !strings.Contains(metricsResponse.Body.String(), `"metrics"`) {
+		t.Fatalf("unexpected metrics response: %d %s", metricsResponse.Code, metricsResponse.Body.String())
+	}
 
 	healthResponse := httptest.NewRecorder()
 	handler.ServeHTTP(healthResponse, httptest.NewRequest(http.MethodGet, "/healthz", nil))

@@ -39,6 +39,10 @@ func main() {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
+	if err := repository.Migrate(context.Background(), "migrations/003_runtime_metrics.sql"); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
 	service := worker.DefaultService(repository)
 	if cfg.NginxEnabled {
 		service.Router = router.NewNginx(cfg.NginxConfigDir, cfg.NginxMainConfig)

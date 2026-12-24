@@ -56,6 +56,14 @@ The application must fail fast when required production values are missing. Deve
 
 Compose should run the API, worker, PostgreSQL, Nginx, and an optional Redis service on one host. Mount only the directories required for build workspaces and logs. If the worker requires access to Docker, document that the Docker socket is highly privileged and should not be used for an untrusted public installation.
 
+Run the runtime monitor as a third process:
+
+```bash
+go run ./cmd/monitor
+```
+
+It records samples for promoted containers and writes a system log when a health check fails. It does not automatically roll back in the MVP.
+
 Reference development Compose structure:
 
 ```yaml

@@ -85,6 +85,8 @@ Ignored branch or duplicate delivery:
 | GET | `/projects/{projectId}/metrics` | Recent resource samples |
 | GET | `/projects/{projectId}/health` | Active deployment health |
 
+The metrics response contains CPU percentage, memory used/limit, uptime seconds, health status, and sample timestamp. The monitor process samples promoted containers every 15 seconds in the default setup.
+
 ## 6. Error format
 
 ```json

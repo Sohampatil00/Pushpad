@@ -28,4 +28,6 @@ type Repository interface {
 	AppendLog(context.Context, string, string, string) error
 	Logs(context.Context, string) ([]Log, error)
 	LogWriter(string) io.Writer
+	AppendMetric(context.Context, string, Metric) error
+	Metrics(context.Context, string, string, int) ([]Metric, error)
 }
