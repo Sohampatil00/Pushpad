@@ -4,9 +4,11 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"os/exec"
 	"time"
 
 	"github.com/Sohampatil00/Pushpad/internal/config"
+	"github.com/Sohampatil00/Pushpad/internal/health"
 	"github.com/Sohampatil00/Pushpad/internal/router"
 	"github.com/Sohampatil00/Pushpad/internal/store"
 	"github.com/Sohampatil00/Pushpad/internal/worker"
@@ -44,8 +46,17 @@ func main() {
 		os.Exit(1)
 	}
 	service := worker.DefaultService(repository)
+	service.Health = &health.Checker{Host: cfg.RuntimeHost}
 	if cfg.NginxEnabled {
-		service.Router = router.NewNginx(cfg.NginxConfigDir, cfg.NginxMainConfig)
+		nginx := router.NewNginx(cfg.NginxConfigDir, cfg.NginxMainConfig)
+		nginx.UpstreamHost = cfg.RuntimeHost
+		if cfg.NginxContainerName != "" {
+			nginx.Exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				commandArgs := append([]string{"exec", cfg.NginxContainerName, name}, args...)
+				return exec.CommandContext(ctx, "docker", commandArgs...).CombinedOutput()
+			}
+		}
+		service.Router = nginx
 	}
 	logger.Info("worker is ready", "storage_mode", cfg.StorageMode)
 	ticker := time.NewTicker(2 * time.Second)

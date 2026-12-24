@@ -12,6 +12,7 @@ import (
 type Checker struct {
 	Client   *http.Client
 	Interval time.Duration
+	Host     string
 }
 
 func (c Checker) Check(ctx context.Context, port int, path string, timeout time.Duration) error {
@@ -28,13 +29,17 @@ func (c Checker) Check(ctx context.Context, port int, path string, timeout time.
 	if client == nil {
 		client = &http.Client{Timeout: 3 * time.Second}
 	}
+	host := c.Host
+	if host == "" {
+		host = "127.0.0.1"
+	}
 	interval := c.Interval
 	if interval <= 0 {
 		interval = 500 * time.Millisecond
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	url := "http://127.0.0.1:" + strconv.Itoa(port) + path
+	url := "http://" + host + ":" + strconv.Itoa(port) + path
 	var lastErr error
 	for {
 		req, err := http.NewRequestWithContext(checkCtx, http.MethodGet, url, nil)

@@ -15,13 +15,14 @@ var domainPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-
 type Executor func(context.Context, string, ...string) ([]byte, error)
 
 type Nginx struct {
-	ConfigDir  string
-	MainConfig string
-	Exec       Executor
+	ConfigDir    string
+	MainConfig   string
+	UpstreamHost string
+	Exec         Executor
 }
 
 func NewNginx(configDir, mainConfig string) *Nginx {
-	return &Nginx{ConfigDir: configDir, MainConfig: mainConfig, Exec: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return &Nginx{ConfigDir: configDir, MainConfig: mainConfig, UpstreamHost: "127.0.0.1", Exec: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, name, args...).CombinedOutput()
 	}}
 }
@@ -34,7 +35,11 @@ func (n *Nginx) Generate(domain string, hostPort int) (string, error) {
 		return "", fmt.Errorf("invalid routing port")
 	}
 	upstream := strings.NewReplacer(".", "_", "-", "_").Replace(domain)
-	return fmt.Sprintf("upstream pushpad_%s {\n  server 127.0.0.1:%d;\n}\n\nserver {\n  listen 80;\n  server_name %s;\n\n  location / {\n    proxy_set_header Host $host;\n    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n    proxy_set_header X-Forwarded-Proto $scheme;\n    proxy_pass http://pushpad_%s;\n  }\n}\n", upstream, hostPort, domain, upstream), nil
+	host := n.UpstreamHost
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	return fmt.Sprintf("upstream pushpad_%s {\n  server %s:%d;\n}\n\nserver {\n  listen 80;\n  server_name %s;\n\n  location / {\n    proxy_set_header Host $host;\n    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n    proxy_set_header X-Forwarded-Proto $scheme;\n    proxy_pass http://pushpad_%s;\n  }\n}\n", upstream, host, hostPort, domain, upstream), nil
 }
 
 func (n *Nginx) Promote(ctx context.Context, domain string, hostPort int) error {

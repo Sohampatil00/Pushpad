@@ -5,10 +5,61 @@ services:
       POSTGRES_DB: pushpad
       POSTGRES_USER: pushpad
       POSTGRES_PASSWORD: pushpad
-    ports:
-      - "5432:5432"
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pushpad -d pushpad"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes: [pushpad-postgres:/var/lib/postgresql/data]
+
+  api:
+    build: .
+    command: ["/app/api"]
+    env_file: .env
+    ports: ["8080:8080"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  worker:
+    build: .
+    command: ["/app/worker"]
+    env_file: .env
+    environment:
+      STORAGE_MODE: postgres
+      NGINX_ENABLED: "true"
+      RUNTIME_HOST: host.docker.internal
+      NGINX_CONFIG_DIR: /etc/nginx/conf.d
+      NGINX_MAIN_CONFIG: /etc/nginx/nginx.conf
+      NGINX_CONTAINER_NAME: pushpad-nginx
+    extra_hosts: ["host.docker.internal:host-gateway"]
     volumes:
-      - pushpad-postgres:/var/lib/postgresql/data
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./.local/nginx/conf.d:/etc/nginx/conf.d
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  monitor:
+    build: .
+    command: ["/app/monitor"]
+    env_file: .env
+    environment:
+      STORAGE_MODE: postgres
+      RUNTIME_HOST: host.docker.internal
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: [/var/run/docker.sock:/var/run/docker.sock]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: pushpad-nginx
+    ports: ["80:80"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./.local/nginx/conf.d:/etc/nginx/conf.d
 
 volumes:
   pushpad-postgres:

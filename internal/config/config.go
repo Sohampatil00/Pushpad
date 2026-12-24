@@ -26,6 +26,8 @@ type Config struct {
 	NginxEnabled         bool
 	NginxConfigDir       string
 	NginxMainConfig      string
+	NginxContainerName   string
+	RuntimeHost          string
 	AutoRollbackEnabled  bool
 	UnhealthyThreshold   int
 }
@@ -50,6 +52,8 @@ func Load() (Config, error) {
 		NginxEnabled:         envOr("NGINX_ENABLED", "false") == "true",
 		NginxConfigDir:       envOr("NGINX_CONFIG_DIR", "./.local/nginx/conf.d"),
 		NginxMainConfig:      envOr("NGINX_MAIN_CONFIG", "/etc/nginx/nginx.conf"),
+		NginxContainerName:   envOr("NGINX_CONTAINER_NAME", ""),
+		RuntimeHost:          envOr("RUNTIME_HOST", "127.0.0.1"),
 		AutoRollbackEnabled:  envOr("AUTO_ROLLBACK_ENABLED", "false") == "true",
 		UnhealthyThreshold:   intEnvOr("UNHEALTHY_THRESHOLD", 3),
 	}

@@ -109,6 +109,24 @@ volumes:
 
 This is for trusted local development only because the worker receives Docker socket access.
 
+### Full local stack
+
+The repository now includes Compose services for PostgreSQL, API, worker, monitor, and Nginx:
+
+```bash
+mkdir -p .local/nginx/conf.d
+cp .env.example .env
+docker compose up --build
+```
+
+For Docker Desktop, the worker and monitor use `host.docker.internal` to reach candidate containers published by the Docker Engine. Add generated project hosts to `/etc/hosts` for browser testing, for example:
+
+```text
+127.0.0.1 demo-app.pushpad.local
+```
+
+The worker has Docker socket access by design in this trusted development setup. Do not expose this Compose configuration as a public multi-tenant service.
+
 ## 3. AWS target architecture
 
 For a student-sized staging environment:
