@@ -39,7 +39,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	service := &monitor.Service{Store: repository, Inspector: monitor.NewDockerInspector(), Health: &health.Checker{}, OwnerID: cfg.LocalUserID, HealthPort: 49152, HealthTimeout: time.Duration(cfg.HealthTimeoutSeconds) * time.Second}
+	service := &monitor.Service{Store: repository, Inspector: monitor.NewDockerInspector(), Health: &health.Checker{}, OwnerID: cfg.LocalUserID, HealthPort: 49152, HealthTimeout: time.Duration(cfg.HealthTimeoutSeconds) * time.Second, AutoRollbackEnabled: cfg.AutoRollbackEnabled, UnhealthyThreshold: cfg.UnhealthyThreshold}
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	stop := make(chan os.Signal, 1)

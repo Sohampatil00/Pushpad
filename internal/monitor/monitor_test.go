@@ -2,7 +2,13 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
+
+	"strings"
+
+	"github.com/Sohampatil00/Pushpad/internal/store"
 )
 
 func TestDockerInspectorParsesStats(t *testing.T) {
@@ -22,5 +28,64 @@ func TestParseBytes(t *testing.T) {
 	value, err := parseBytes("1.5MiB")
 	if err != nil || value != 1572864 {
 		t.Fatalf("unexpected parsed bytes: %d %v", value, err)
+	}
+}
+
+type monitorInspector struct{}
+
+func (monitorInspector) Stats(context.Context, string) (Sample, error) {
+	return Sample{CPUPercent: 1, MemoryBytes: 2, MemoryLimitBytes: 3}, nil
+}
+
+type failingHealth struct{}
+
+func (failingHealth) Check(context.Context, int, string, time.Duration) error {
+	return errors.New("unhealthy")
+}
+
+func promoteForMonitor(t *testing.T, s *store.Store, owner, projectID, sha, event string) store.Deployment {
+	t.Helper()
+	deployment, err := s.CreateDeployment(context.Background(), owner, projectID, sha, event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"building", "starting", "health_checking", "healthy", "promoted"} {
+		if err := s.UpdateDeploymentStatus(context.Background(), deployment.ID, status, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetContainerID(context.Background(), deployment.ID, "container-"+deployment.ID); err != nil {
+		t.Fatal(err)
+	}
+	return deployment
+}
+
+func TestAutomaticRollbackAfterThreshold(t *testing.T) {
+	s := store.New()
+	project, err := s.CreateProject(context.Background(), "user-1", "pushpad.local", "demo-app", 1, "soham/demo-app", "main", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := promoteForMonitor(t, s, "user-1", project.ID, strings.Repeat("a", 40), "delivery-1")
+	current := promoteForMonitor(t, s, "user-1", project.ID, strings.Repeat("b", 40), "delivery-2")
+	service := &Service{Store: s, Inspector: monitorInspector{}, Health: failingHealth{}, OwnerID: "user-1", HealthPort: 49152, HealthTimeout: time.Millisecond, AutoRollbackEnabled: true, UnhealthyThreshold: 2}
+	if _, err := service.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListDeployments(context.Background(), "user-1", project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("expected rollback deployment, got %d", len(list))
+	}
+	if list[0].CommitSHA != previous.CommitSHA {
+		t.Fatalf("rollback did not target previous deployment: %+v", list[0])
+	}
+	if current.ID == list[0].ID {
+		t.Fatal("current deployment was reused instead of rollback deployment")
 	}
 }

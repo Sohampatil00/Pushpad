@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Sohampatil00/Pushpad/internal/store"
@@ -27,15 +28,28 @@ type HealthChecker interface {
 }
 
 type Service struct {
-	Store         store.Repository
-	Inspector     Inspector
-	Health        HealthChecker
-	OwnerID       string
-	HealthPort    int
-	HealthTimeout time.Duration
+	Store               store.Repository
+	Inspector           Inspector
+	Health              HealthChecker
+	OwnerID             string
+	HealthPort          int
+	HealthTimeout       time.Duration
+	AutoRollbackEnabled bool
+	UnhealthyThreshold  int
+	mu                  sync.Mutex
+	failureCounts       map[string]int
+	rollbackRequested   map[string]bool
 }
 
 func (s *Service) RunOnce(ctx context.Context) (int, error) {
+	s.mu.Lock()
+	if s.failureCounts == nil {
+		s.failureCounts = make(map[string]int)
+	}
+	if s.rollbackRequested == nil {
+		s.rollbackRequested = make(map[string]bool)
+	}
+	s.mu.Unlock()
 	projects, err := s.Store.ListProjects(ctx, s.OwnerID)
 	if err != nil {
 		return 0, err
@@ -65,10 +79,48 @@ func (s *Service) RunOnce(ctx context.Context) (int, error) {
 			if err := s.Store.AppendMetric(ctx, deployment.ID, store.Metric{CPUPercent: sample.CPUPercent, MemoryBytes: sample.MemoryBytes, MemoryLimitBytes: sample.MemoryLimitBytes, UptimeSeconds: sample.UptimeSeconds, Healthy: healthy, SampledAt: time.Now().UTC()}); err != nil {
 				return processed, err
 			}
+			s.handleHealthResult(ctx, project.ID, deployment.ID, deployments, healthy)
 			processed++
 		}
 	}
 	return processed, nil
+}
+
+func (s *Service) handleHealthResult(ctx context.Context, projectID, deploymentID string, deployments []store.Deployment, healthy bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if healthy {
+		s.failureCounts[deploymentID] = 0
+		return
+	}
+	if !s.AutoRollbackEnabled || s.rollbackRequested[deploymentID] {
+		return
+	}
+	threshold := s.UnhealthyThreshold
+	if threshold <= 0 {
+		threshold = 3
+	}
+	s.failureCounts[deploymentID]++
+	if s.failureCounts[deploymentID] < threshold {
+		return
+	}
+	var target *store.Deployment
+	for _, candidate := range deployments {
+		if candidate.ProjectID == projectID && candidate.ID != deploymentID && (candidate.Status == "superseded" || candidate.Status == "rolled_back") {
+			copy := candidate
+			target = &copy
+			break
+		}
+	}
+	if target == nil {
+		return
+	}
+	if _, err := s.Store.RequestRollback(ctx, s.OwnerID, target.ID); err != nil {
+		_ = s.Store.AppendLog(ctx, deploymentID, "system", "automatic rollback could not be queued")
+		return
+	}
+	_ = s.Store.AppendLog(ctx, deploymentID, "system", "automatic rollback queued after repeated health failures")
+	s.rollbackRequested[deploymentID] = true
 }
 
 type DockerInspector struct {

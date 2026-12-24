@@ -62,7 +62,16 @@ Run the runtime monitor as a third process:
 go run ./cmd/monitor
 ```
 
-It records samples for promoted containers and writes a system log when a health check fails. It does not automatically roll back in the MVP.
+It records samples for promoted containers and writes a system log when a health check fails. Automatic rollback is disabled by default.
+
+Automatic rollback can be enabled after validating the health signal:
+
+```dotenv
+AUTO_ROLLBACK_ENABLED=true
+UNHEALTHY_THRESHOLD=3
+```
+
+The monitor queues a rollback only after the configured number of consecutive unhealthy samples and only when a prior successful deployment exists.
 
 Reference development Compose structure:
 

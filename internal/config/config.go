@@ -26,6 +26,8 @@ type Config struct {
 	NginxEnabled         bool
 	NginxConfigDir       string
 	NginxMainConfig      string
+	AutoRollbackEnabled  bool
+	UnhealthyThreshold   int
 }
 
 func Load() (Config, error) {
@@ -48,6 +50,8 @@ func Load() (Config, error) {
 		NginxEnabled:         envOr("NGINX_ENABLED", "false") == "true",
 		NginxConfigDir:       envOr("NGINX_CONFIG_DIR", "./.local/nginx/conf.d"),
 		NginxMainConfig:      envOr("NGINX_MAIN_CONFIG", "/etc/nginx/nginx.conf"),
+		AutoRollbackEnabled:  envOr("AUTO_ROLLBACK_ENABLED", "false") == "true",
+		UnhealthyThreshold:   intEnvOr("UNHEALTHY_THRESHOLD", 3),
 	}
 	if !strings.Contains(c.HTTPAddr, ":") {
 		return Config{}, fmt.Errorf("HTTP_ADDR must contain host and port")
