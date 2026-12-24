@@ -38,6 +38,7 @@ type Request struct {
 	PIDsLimit          int
 	HealthPath         string
 	HealthTimeout      time.Duration
+	Phase              func(string)
 }
 
 type Result struct {
@@ -56,12 +57,21 @@ func Execute(ctx context.Context, request Request, checkout Source, runtime Runt
 	if err := runtime.BuildWithLogs(ctx, runner.BuildOptions{Workspace: workspace.Path, ImageRef: request.ImageRef, ProjectID: request.ProjectID, DeploymentID: request.DeploymentID}, logs); err != nil {
 		return Result{}, fmt.Errorf("build image: %w", err)
 	}
+	if request.Phase != nil {
+		request.Phase("starting")
+	}
 	containerID, _, err := runtime.Start(ctx, runner.RunOptions{ImageRef: request.ImageRef, ContainerName: request.ContainerName, ProjectID: request.ProjectID, DeploymentID: request.DeploymentID, HostPort: request.HostPort, ContainerPort: request.ContainerPort, CPU: request.CPU, Memory: request.Memory, PIDsLimit: request.PIDsLimit})
 	if err != nil {
 		return Result{}, fmt.Errorf("start candidate: %w", err)
 	}
+	if request.Phase != nil {
+		request.Phase("health_checking")
+	}
 	if err := checker.Check(ctx, request.HostPort, request.HealthPath, request.HealthTimeout); err != nil {
 		return Result{ContainerID: containerID}, fmt.Errorf("candidate health check: %w", err)
+	}
+	if request.Phase != nil {
+		request.Phase("healthy")
 	}
 	return Result{ContainerID: containerID}, nil
 }

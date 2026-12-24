@@ -40,3 +40,11 @@ type Job struct {
 	LastError    *string    `json:"last_error,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
 }
+
+type Log struct {
+	DeploymentID string    `json:"deployment_id"`
+	SequenceNo   int64     `json:"sequence_no"`
+	Stream       string    `json:"stream"`
+	Message      string    `json:"message"`
+	CreatedAt    time.Time `json:"created_at"`
+}

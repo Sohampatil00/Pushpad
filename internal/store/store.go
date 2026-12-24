@@ -5,11 +5,14 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Sohampatil00/Pushpad/internal/deployments"
 )
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$`)
@@ -23,11 +26,12 @@ type Store struct {
 	projects    map[string]Project
 	deployments map[string]Deployment
 	jobs        map[string]Job
+	logs        map[string][]Log
 	events      map[string]struct{}
 }
 
 func New() *Store {
-	return &Store{projects: make(map[string]Project), deployments: make(map[string]Deployment), jobs: make(map[string]Job), events: make(map[string]struct{})}
+	return &Store{projects: make(map[string]Project), deployments: make(map[string]Deployment), jobs: make(map[string]Job), logs: make(map[string][]Log), events: make(map[string]struct{})}
 }
 
 // Open currently returns the local store. The database URL is accepted now so
@@ -95,6 +99,26 @@ func (s *Store) GetProject(_ context.Context, ownerID, projectID string) (Projec
 		return Project{}, ErrNotFound
 	}
 	return project, nil
+}
+
+func (s *Store) GetProjectByID(_ context.Context, projectID string) (Project, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	project, ok := s.projects[projectID]
+	if !ok {
+		return Project{}, ErrNotFound
+	}
+	return project, nil
+}
+
+func (s *Store) GetDeploymentByID(_ context.Context, deploymentID string) (Deployment, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	deployment, ok := s.deployments[deploymentID]
+	if !ok {
+		return Deployment{}, ErrNotFound
+	}
+	return deployment, nil
 }
 
 func (s *Store) CreateDeployment(ctx context.Context, ownerID, projectID, commitSHA, sourceEventID string) (Deployment, error) {
@@ -170,6 +194,87 @@ func (s *Store) CompleteJob(_ context.Context, jobID string, failed bool, messag
 	}
 	s.jobs[jobID] = job
 	return nil
+}
+
+func (s *Store) UpdateDeploymentStatus(_ context.Context, deploymentID, nextStatus, failureCode, failureMessage string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	deployment, ok := s.deployments[deploymentID]
+	if !ok {
+		return ErrNotFound
+	}
+	if _, err := deployments.Transition(deployments.Status(deployment.Status), deployments.Status(nextStatus)); err != nil {
+		return err
+	}
+	deployment.Status = nextStatus
+	now := time.Now().UTC()
+	if deployment.StartedAt == nil && nextStatus != "queued" {
+		deployment.StartedAt = &now
+	}
+	if nextStatus == "promoted" || nextStatus == "failed" || nextStatus == "cancelled" || nextStatus == "superseded" {
+		deployment.FinishedAt = &now
+	}
+	if failureCode != "" {
+		deployment.FailureCode = &failureCode
+	}
+	if failureMessage != "" {
+		deployment.FailureMessage = &failureMessage
+	}
+	s.deployments[deploymentID] = deployment
+	return nil
+}
+
+func (s *Store) SetContainerID(_ context.Context, deploymentID, containerID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	deployment, ok := s.deployments[deploymentID]
+	if !ok {
+		return ErrNotFound
+	}
+	deployment.ContainerID = &containerID
+	s.deployments[deploymentID] = deployment
+	return nil
+}
+
+func (s *Store) AppendLog(_ context.Context, deploymentID, stream, message string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.deployments[deploymentID]; !ok {
+		return ErrNotFound
+	}
+	sequence := int64(len(s.logs[deploymentID]) + 1)
+	s.logs[deploymentID] = append(s.logs[deploymentID], Log{DeploymentID: deploymentID, SequenceNo: sequence, Stream: stream, Message: message, CreatedAt: time.Now().UTC()})
+	return nil
+}
+
+func (s *Store) Logs(_ context.Context, deploymentID string) ([]Log, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, ok := s.deployments[deploymentID]; !ok {
+		return nil, ErrNotFound
+	}
+	result := append([]Log(nil), s.logs[deploymentID]...)
+	return result, nil
+}
+
+type logWriter struct {
+	store        *Store
+	deploymentID string
+}
+
+func (w logWriter) Write(data []byte) (int, error) {
+	message := strings.TrimRight(string(data), "\n")
+	if message == "" {
+		return len(data), nil
+	}
+	if err := w.store.AppendLog(context.Background(), w.deploymentID, "stdout", message); err != nil {
+		return 0, err
+	}
+	return len(data), nil
+}
+
+func (s *Store) LogWriter(deploymentID string) io.Writer {
+	return logWriter{store: s, deploymentID: deploymentID}
 }
 
 var ErrNotFound = errors.New("not found")

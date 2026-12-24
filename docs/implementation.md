@@ -116,6 +116,8 @@ The current verified slice includes:
 - Streaming Docker build output.
 - Candidate health-check retry logic.
 - Deployment orchestration from checkout through health verification.
+- Worker job processing for successful and failed deployment executions.
+- Persisted deployment log records and container identifiers in the local store.
 - Deployment state transition rules.
 - Health and readiness endpoints.
 - Unit and HTTP handler tests.
