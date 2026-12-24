@@ -1,0 +1,14 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: pushpad
+      POSTGRES_USER: pushpad
+      POSTGRES_PASSWORD: pushpad
+    ports:
+      - "5432:5432"
+    volumes:
+      - pushpad-postgres:/var/lib/postgresql/data
+
+volumes:
+  pushpad-postgres:

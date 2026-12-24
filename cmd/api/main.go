@@ -1,0 +1,52 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/Sohampatil00/Pushpad/internal/config"
+	"github.com/Sohampatil00/Pushpad/internal/httpapi"
+	"github.com/Sohampatil00/Pushpad/internal/store"
+)
+
+func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	cfg, err := config.Load()
+	if err != nil {
+		logger.Error("invalid configuration", "error", err)
+		os.Exit(1)
+	}
+
+	ctx := context.Background()
+	db, err := store.Open(cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("database connection failed", "error", err)
+		os.Exit(1)
+	}
+	defer db.Close()
+	if err := db.Migrate(ctx, "migrations/001_initial_schema.sql"); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
+
+	server := &http.Server{Addr: cfg.HTTPAddr, Handler: (&httpapi.Server{Store: db, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain, Logger: logger}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		logger.Info("api listening", "addr", cfg.HTTPAddr)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			logger.Error("api stopped", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	<-stop
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = server.Shutdown(shutdownCtx)
+}

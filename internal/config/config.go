@@ -1,0 +1,56 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+type Config struct {
+	AppEnv               string
+	HTTPAddr             string
+	DatabaseURL          string
+	BaseDomain           string
+	LocalUserID          string
+	BuildTimeoutSeconds  int
+	HealthTimeoutSeconds int
+	MaxCPU               string
+	MaxMemoryMB          int
+}
+
+func Load() (Config, error) {
+	c := Config{
+		AppEnv:               envOr("APP_ENV", "development"),
+		HTTPAddr:             envOr("HTTP_ADDR", "127.0.0.1:8080"),
+		DatabaseURL:          envOr("DATABASE_URL", "postgres://pushpad:pushpad@localhost:5432/pushpad?sslmode=disable"),
+		BaseDomain:           envOr("BASE_DOMAIN", "pushpad.local"),
+		LocalUserID:          envOr("LOCAL_USER_ID", "00000000-0000-0000-0000-000000000001"),
+		MaxCPU:               envOr("MAX_CPU", "1"),
+		BuildTimeoutSeconds:  intEnvOr("BUILD_TIMEOUT_SECONDS", 900),
+		HealthTimeoutSeconds: intEnvOr("HEALTH_TIMEOUT_SECONDS", 60),
+		MaxMemoryMB:          intEnvOr("MAX_MEMORY_MB", 512),
+	}
+	if !strings.Contains(c.HTTPAddr, ":") {
+		return Config{}, fmt.Errorf("HTTP_ADDR must contain host and port")
+	}
+	if c.BuildTimeoutSeconds <= 0 || c.HealthTimeoutSeconds <= 0 || c.MaxMemoryMB <= 0 {
+		return Config{}, fmt.Errorf("timeout and resource values must be positive")
+	}
+	return c, nil
+}
+
+func envOr(name, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func intEnvOr(name string, fallback int) int {
+	value, err := strconv.Atoi(os.Getenv(name))
+	if err != nil {
+		return fallback
+	}
+	return value
+}

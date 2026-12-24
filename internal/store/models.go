@@ -1,0 +1,42 @@
+package store
+
+import "time"
+
+type Project struct {
+	ID                 string    `json:"id"`
+	OwnerID            string    `json:"-"`
+	Name               string    `json:"name"`
+	Slug               string    `json:"slug"`
+	RepositoryID       int64     `json:"repository_id"`
+	RepositoryFullName string    `json:"repository_full_name"`
+	Branch             string    `json:"branch"`
+	Domain             string    `json:"domain"`
+	HealthPath         string    `json:"health_path"`
+	ActiveDeploymentID *string   `json:"active_deployment_id"`
+	CreatedAt          time.Time `json:"created_at"`
+}
+
+type Deployment struct {
+	ID             string     `json:"id"`
+	ProjectID      string     `json:"project_id"`
+	CommitSHA      string     `json:"commit_sha"`
+	SourceEventID  string     `json:"source_event_id"`
+	Status         string     `json:"status"`
+	ImageRef       *string    `json:"image_ref"`
+	ContainerID    *string    `json:"container_id"`
+	FailureCode    *string    `json:"failure_code,omitempty"`
+	FailureMessage *string    `json:"failure_message,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+}
+
+type Job struct {
+	ID           string     `json:"id"`
+	DeploymentID string     `json:"deployment_id"`
+	Status       string     `json:"status"`
+	Attempts     int        `json:"attempts"`
+	LeaseUntil   *time.Time `json:"lease_until,omitempty"`
+	LastError    *string    `json:"last_error,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+}

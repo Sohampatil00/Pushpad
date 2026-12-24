@@ -1,0 +1,203 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$`)
+var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// Store is the local foundation store. Its method surface is deliberately
+// database-shaped so the PostgreSQL adapter can replace it without changing
+// the HTTP layer. The SQL schema is in migrations/001_initial_schema.sql.
+type Store struct {
+	mu          sync.RWMutex
+	projects    map[string]Project
+	deployments map[string]Deployment
+	jobs        map[string]Job
+	events      map[string]struct{}
+}
+
+func New() *Store {
+	return &Store{projects: make(map[string]Project), deployments: make(map[string]Deployment), jobs: make(map[string]Job), events: make(map[string]struct{})}
+}
+
+// Open currently returns the local store. The database URL is accepted now so
+// the application configuration and startup flow remain stable when the
+// PostgreSQL adapter is enabled.
+func Open(_ string) (*Store, error) { return New(), nil }
+
+func (s *Store) Close() error               { return nil }
+func (s *Store) Ping(context.Context) error { return nil }
+
+func (s *Store) Migrate(_ context.Context, path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("migration file %s is unavailable: %w", path, err)
+	}
+	return nil
+}
+
+func (s *Store) CreateProject(_ context.Context, ownerID, baseDomain, name string, repositoryID int64, repositoryFullName, branch, healthPath string) (Project, error) {
+	slug := makeSlug(name)
+	if !slugPattern.MatchString(slug) {
+		return Project{}, errors.New("name must produce a valid project slug")
+	}
+	if strings.TrimSpace(repositoryFullName) == "" {
+		return Project{}, errors.New("repository_full_name is required")
+	}
+	if branch == "" {
+		branch = "main"
+	}
+	if healthPath == "" {
+		healthPath = "/"
+	}
+	if !strings.HasPrefix(healthPath, "/") {
+		return Project{}, errors.New("health_path must start with /")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.projects {
+		if existing.OwnerID == ownerID && existing.Slug == slug {
+			return Project{}, errors.New("project already exists")
+		}
+	}
+	project := Project{ID: newID(), OwnerID: ownerID, Name: strings.TrimSpace(name), Slug: slug, RepositoryID: repositoryID, RepositoryFullName: repositoryFullName, Branch: branch, Domain: slug + "." + baseDomain, HealthPath: healthPath, CreatedAt: time.Now().UTC()}
+	s.projects[project.ID] = project
+	return project, nil
+}
+
+func (s *Store) ListProjects(_ context.Context, ownerID string) ([]Project, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	projects := make([]Project, 0)
+	for _, project := range s.projects {
+		if project.OwnerID == ownerID {
+			projects = append(projects, project)
+		}
+	}
+	return projects, nil
+}
+
+func (s *Store) GetProject(_ context.Context, ownerID, projectID string) (Project, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	project, ok := s.projects[projectID]
+	if !ok || project.OwnerID != ownerID {
+		return Project{}, ErrNotFound
+	}
+	return project, nil
+}
+
+func (s *Store) CreateDeployment(ctx context.Context, ownerID, projectID, commitSHA, sourceEventID string) (Deployment, error) {
+	if !commitPattern.MatchString(commitSHA) {
+		return Deployment{}, errors.New("commit_sha must be a 40-character lowercase SHA")
+	}
+	project, err := s.GetProject(ctx, ownerID, projectID)
+	if err != nil {
+		return Deployment{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	eventKey := project.ID + ":" + sourceEventID
+	if _, exists := s.events[eventKey]; exists {
+		return Deployment{}, errors.New("webhook event already processed")
+	}
+	now := time.Now().UTC()
+	deployment := Deployment{ID: newID(), ProjectID: project.ID, CommitSHA: commitSHA, SourceEventID: sourceEventID, Status: "queued", CreatedAt: now}
+	s.events[eventKey] = struct{}{}
+	s.deployments[deployment.ID] = deployment
+	job := Job{ID: newID(), DeploymentID: deployment.ID, Status: "queued", CreatedAt: now}
+	s.jobs[job.ID] = job
+	return deployment, nil
+}
+
+func (s *Store) GetDeployment(_ context.Context, ownerID, deploymentID string) (Deployment, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	deployment, ok := s.deployments[deploymentID]
+	if !ok {
+		return Deployment{}, ErrNotFound
+	}
+	project, ok := s.projects[deployment.ProjectID]
+	if !ok || project.OwnerID != ownerID {
+		return Deployment{}, ErrNotFound
+	}
+	return deployment, nil
+}
+
+func (s *Store) ClaimNextJob(_ context.Context, lease time.Duration) (Job, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	for id, job := range s.jobs {
+		if job.Status != "queued" && !(job.Status == "leased" && job.LeaseUntil != nil && job.LeaseUntil.Before(now)) {
+			continue
+		}
+		job.Status = "leased"
+		job.Attempts++
+		until := now.Add(lease)
+		job.LeaseUntil = &until
+		s.jobs[id] = job
+		return job, true
+	}
+	return Job{}, false
+}
+
+func (s *Store) CompleteJob(_ context.Context, jobID string, failed bool, message string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job, ok := s.jobs[jobID]
+	if !ok {
+		return ErrNotFound
+	}
+	if failed {
+		job.Status = "dead"
+	} else {
+		job.Status = "done"
+	}
+	job.LeaseUntil = nil
+	if message != "" {
+		job.LastError = &message
+	}
+	s.jobs[jobID] = job
+	return nil
+}
+
+var ErrNotFound = errors.New("not found")
+
+func makeSlug(name string) string {
+	value := strings.ToLower(strings.TrimSpace(name))
+	var b strings.Builder
+	previousDash := false
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			previousDash = false
+			continue
+		}
+		if !previousDash && b.Len() > 0 {
+			b.WriteByte('-')
+			previousDash = true
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+func newID() string {
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err != nil {
+		panic(err)
+	}
+	bytes[6] = (bytes[6] & 0x0f) | 0x40
+	bytes[8] = (bytes[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", bytes[0:4], bytes[4:6], bytes[6:8], bytes[8:10], bytes[10:16])
+}

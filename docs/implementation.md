@@ -97,7 +97,30 @@ Persist logs first, then publish them to connected SSE clients. Clients reconnec
 
 The project is not done when screens exist. It is done when the full path works after a process restart, a duplicate webhook is harmless, a failed build preserves the old app, logs can be inspected, and rollback is tested.
 
-## 6. Docker runner command specification
+## 6. Current implementation status
+
+The initial Go foundation currently uses an in-memory store behind a database-shaped interface so the API and state machine can be tested without downloading external dependencies. The PostgreSQL migration is already present at `migrations/001_initial_schema.sql`. The next persistence task is to add the PostgreSQL adapter and make `STORAGE_MODE=postgres` the staging default; the HTTP contract should remain unchanged.
+
+The current verified slice includes:
+
+- Go API and worker entrypoints.
+- Configuration loading from environment variables.
+- Core PostgreSQL schema migration.
+- Project creation, listing, and owner-scoped lookup.
+- Queued deployment creation and lookup.
+- Duplicate source-event protection in the local store.
+- Job leasing with attempt counts and lease expiry.
+- Docker runner command construction with resource and privilege limits.
+- Safe public GitHub repository checkout at a pinned commit.
+- Temporary workspace creation and cleanup.
+- Streaming Docker build output.
+- Candidate health-check retry logic.
+- Deployment orchestration from checkout through health verification.
+- Deployment state transition rules.
+- Health and readiness endpoints.
+- Unit and HTTP handler tests.
+
+## 7. Docker runner command specification
 
 The runner must invoke Docker through an argument array or Docker SDK, never by concatenating untrusted input into a shell command.
 
@@ -139,7 +162,7 @@ docker image rm <image-ref>
 
 Cleanup selects resources using Pushpad labels, not broad name matching.
 
-## 7. GitHub OAuth and webhook flow
+## 8. GitHub OAuth and webhook flow
 
 ### OAuth
 
