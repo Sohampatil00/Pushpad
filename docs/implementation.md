@@ -121,6 +121,7 @@ The current verified slice includes:
 - Worker job processing for successful and failed deployment executions.
 - Persisted deployment log records and container identifiers in the local store.
 - PostgreSQL repository methods and a continuously polling worker entrypoint.
+- Owner-scoped deployment log retrieval through the API.
 - Deployment state transition rules.
 - Health and readiness endpoints.
 - Unit and HTTP handler tests.

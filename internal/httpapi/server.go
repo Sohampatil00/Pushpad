@@ -124,11 +124,12 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deploymentRoutes(w http.ResponseWriter, r *http.Request) {
-	deploymentID := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/deployments/"), "/")
-	if deploymentID == "" || r.Method != http.MethodGet {
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/deployments/"), "/"), "/")
+	if len(parts) == 0 || parts[0] == "" || r.Method != http.MethodGet {
 		writeError(w, http.StatusNotFound, "NOT_FOUND", "route not found")
 		return
 	}
+	deploymentID := parts[0]
 	deployment, err := s.Store.GetDeployment(r.Context(), s.OwnerID, deploymentID)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "DEPLOYMENT_NOT_FOUND", "deployment was not found")
@@ -136,6 +137,23 @@ func (s *Server) deploymentRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	if len(parts) == 2 && parts[1] == "logs" {
+		logs, err := s.Store.Logs(r.Context(), deploymentID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "DEPLOYMENT_NOT_FOUND", "deployment was not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"logs": logs})
+		return
+	}
+	if len(parts) != 1 {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "route not found")
 		return
 	}
 	writeJSON(w, http.StatusOK, deployment)

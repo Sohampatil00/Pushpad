@@ -42,6 +42,24 @@ func TestProjectAndDeploymentAPI(t *testing.T) {
 	if healthResponse.Code != http.StatusOK {
 		t.Fatalf("health status = %d", healthResponse.Code)
 	}
+	deploymentID := deploymentIDFromResponse(t, deploymentResponse.Body.Bytes())
+	if err := server.Store.AppendLog(nil, deploymentID, "stdout", "build complete"); err != nil {
+		t.Fatal(err)
+	}
+	logsResponse := httptest.NewRecorder()
+	handler.ServeHTTP(logsResponse, httptest.NewRequest(http.MethodGet, "/api/v1/deployments/"+deploymentID+"/logs", nil))
+	if logsResponse.Code != http.StatusOK || !strings.Contains(logsResponse.Body.String(), "build complete") {
+		t.Fatalf("unexpected logs response: %d %s", logsResponse.Code, logsResponse.Body.String())
+	}
+}
+
+func deploymentIDFromResponse(t *testing.T, body []byte) string {
+	t.Helper()
+	var deployment store.Deployment
+	if err := json.Unmarshal(body, &deployment); err != nil {
+		t.Fatal(err)
+	}
+	return deployment.ID
 }
 
 func TestProjectAuthorizationBoundary(t *testing.T) {

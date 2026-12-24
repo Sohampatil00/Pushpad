@@ -77,6 +77,7 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		runErr = phaseErr
 	}
 	if runErr != nil {
+		_ = s.Store.AppendLog(ctx, deployment.ID, "system", "deployment execution failed")
 		_ = s.Store.UpdateDeploymentStatus(ctx, deployment.ID, "failed", "DEPLOYMENT_EXECUTION_FAILED", "The deployment execution failed")
 		_ = s.Store.CompleteJob(ctx, job.ID, true, "deployment execution failed")
 		return true, nil

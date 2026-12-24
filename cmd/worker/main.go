@@ -9,6 +9,7 @@ import (
 	"github.com/Sohampatil00/Pushpad/internal/config"
 	"github.com/Sohampatil00/Pushpad/internal/store"
 	"github.com/Sohampatil00/Pushpad/internal/worker"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func main() {

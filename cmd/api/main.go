@@ -12,6 +12,7 @@ import (
 	"github.com/Sohampatil00/Pushpad/internal/config"
 	"github.com/Sohampatil00/Pushpad/internal/httpapi"
 	"github.com/Sohampatil00/Pushpad/internal/store"
+	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 func main() {
