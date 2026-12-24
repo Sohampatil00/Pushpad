@@ -166,6 +166,10 @@ terraform destroy
 
 This is a single-host educational staging deployment, not a production multi-tenant architecture. Secrets such as GitHub OAuth credentials must be configured after provisioning through a protected environment or secret manager.
 
+## 3.2 Kubernetes adapter status
+
+The initial Kubernetes adapter generates and applies application Deployment/Service manifests with probes, resource limits, non-root execution, dropped capabilities, and labels. It is not the default runtime yet. Cluster build execution needs Kaniko or BuildKit, and production use needs namespace isolation, service accounts, quotas, network policies, and Pod Security Admission.
+
 ### Terraform module/resource design
 
 ```text

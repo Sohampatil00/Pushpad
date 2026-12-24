@@ -156,7 +156,7 @@ sequenceDiagram
 
 ### ADR-003: Docker runtime before Kubernetes
 
-**Decision:** Implement Docker first behind a runtime interface. **Reason:** local integration is faster to debug; Kubernetes becomes an extension.
+**Decision:** Implement Docker first behind a runtime interface and add Kubernetes through a separate manifest adapter. **Reason:** local integration is faster to debug; cluster execution remains an explicit extension with stronger isolation requirements.
 
 ### ADR-004: Dockerfile contract before buildpacks
 

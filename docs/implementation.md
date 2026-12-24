@@ -130,6 +130,7 @@ The current verified slice includes:
 - Runtime metrics collection for CPU, memory, uptime, and health samples.
 - Dedicated monitor process and project metrics API.
 - Configurable automatic rollback after repeated health-check failures.
+- Kubernetes Deployment/Service manifest generation with security defaults.
 
 OAuth sessions are in-memory during this milestone. Production work must move session state and encrypted provider tokens to durable storage before horizontal scaling or public exposure.
 - Deployment state transition rules.
