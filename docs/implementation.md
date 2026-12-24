@@ -135,6 +135,7 @@ The current verified slice includes:
 - Kubernetes application Deployment/Service creation with readiness waits and security defaults.
 - Kubernetes Ingress promotion from project subdomain to the active Service.
 - PostgreSQL-backed sessions with hashed session cookies and encrypted GitHub OAuth token storage when `ENCRYPTION_KEY` is configured.
+- Reliability controls: scheduled retry backoff for transient failures, bounded attempts, expired-lease recovery, per-project worker serialization, and failed candidate cleanup.
 
 ### Runtime selection
 

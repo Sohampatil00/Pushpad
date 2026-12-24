@@ -49,12 +49,17 @@ func main() {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
+	if err := repository.Migrate(context.Background(), "migrations/005_job_reliability.sql"); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
 	service := worker.DefaultService(repository)
 	if cfg.Runtime == "kubernetes" {
 		service = worker.KubernetesService(repository, cfg.KubernetesNamespace, cfg.KubernetesRegistry)
 	} else {
 		service.Health = &health.Checker{Host: cfg.RuntimeHost}
 	}
+	service.MaxAttempts = cfg.MaxDeploymentAttempts
 	if cfg.NginxEnabled && cfg.Runtime == "docker" {
 		nginx := router.NewNginx(cfg.NginxConfigDir, cfg.NginxMainConfig)
 		nginx.UpstreamHost = cfg.RuntimeHost

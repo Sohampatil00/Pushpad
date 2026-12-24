@@ -19,9 +19,9 @@ const (
 
 var transitions = map[Status]map[Status]bool{
 	Queued:         {Building: true, Cancelled: true},
-	Building:       {Starting: true, Failed: true, Cancelled: true},
-	Starting:       {HealthChecking: true, Failed: true, Cancelled: true},
-	HealthChecking: {Healthy: true, Failed: true, Cancelled: true},
+	Building:       {Starting: true, Failed: true, Cancelled: true, Queued: true},
+	Starting:       {HealthChecking: true, Failed: true, Cancelled: true, Queued: true},
+	HealthChecking: {Healthy: true, Failed: true, Cancelled: true, Queued: true},
 	Healthy:        {Promoted: true, Failed: true},
 	Promoted:       {Superseded: true},
 	Failed:         {}, Cancelled: {}, RolledBack: {}, Superseded: {},

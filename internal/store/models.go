@@ -53,6 +53,7 @@ type Job struct {
 	LeaseUntil   *time.Time `json:"lease_until,omitempty"`
 	LastError    *string    `json:"last_error,omitempty"`
 	CreatedAt    time.Time  `json:"created_at"`
+	AvailableAt  time.Time  `json:"available_at"`
 }
 
 type Log struct {

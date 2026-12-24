@@ -98,6 +98,21 @@ func (d *Docker) Start(ctx context.Context, options RunOptions) (string, []byte,
 	return string(output), output, err
 }
 
+func (d *Docker) Cleanup(ctx context.Context, options RunOptions, containerID string) error {
+	target := containerID
+	if target == "" {
+		target = options.ContainerName
+	}
+	if target != "" {
+		_, _ = d.Exec(ctx, "docker", "stop", "--time", "5", target)
+		_, _ = d.Exec(ctx, "docker", "rm", target)
+	}
+	if options.ImageRef != "" {
+		_, _ = d.Exec(ctx, "docker", "image", "rm", options.ImageRef)
+	}
+	return nil
+}
+
 func validateValue(value, field string) error {
 	if value == "" || !safeDockerValue.MatchString(value) {
 		return fmt.Errorf("invalid %s", field)

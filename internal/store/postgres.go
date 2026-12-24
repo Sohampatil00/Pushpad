@@ -222,7 +222,7 @@ func (s *PostgresStore) ClaimNextJob(ctx context.Context, lease time.Duration) (
 	}
 	defer tx.Rollback()
 	var job Job
-	err = tx.QueryRowContext(ctx, `SELECT id,deployment_id,status,attempts,lease_until,last_error,created_at FROM deployment_jobs WHERE status='queued' OR (status='leased' AND lease_until < now()) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&job.ID, &job.DeploymentID, &job.Status, &job.Attempts, &job.LeaseUntil, &job.LastError, &job.CreatedAt)
+	err = tx.QueryRowContext(ctx, `SELECT id,deployment_id,status,attempts,lease_until,last_error,created_at,available_at FROM deployment_jobs WHERE (status='queued' AND available_at <= now()) OR (status='leased' AND lease_until < now()) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&job.ID, &job.DeploymentID, &job.Status, &job.Attempts, &job.LeaseUntil, &job.LastError, &job.CreatedAt, &job.AvailableAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, false
 	}
@@ -240,6 +240,11 @@ func (s *PostgresStore) ClaimNextJob(ctx context.Context, lease time.Duration) (
 		return Job{}, false
 	}
 	return job, true
+}
+
+func (s *PostgresStore) RetryJob(ctx context.Context, jobID, message string, delay time.Duration) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE deployment_jobs SET status='queued',lease_until=NULL,last_error=NULLIF($2,''),available_at=now()+$3::interval WHERE id=$1`, jobID, message, fmt.Sprintf("%f seconds", delay.Seconds()))
+	return err
 }
 
 func (s *PostgresStore) CompleteJob(ctx context.Context, jobID string, failed bool, message string) error {

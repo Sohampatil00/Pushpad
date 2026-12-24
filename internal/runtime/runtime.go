@@ -20,3 +20,8 @@ type SourceIndependentRuntime interface {
 	Runtime
 	RequiresCheckout() bool
 }
+
+type CleanupRuntime interface {
+	Runtime
+	Cleanup(context.Context, runner.RunOptions, string) error
+}

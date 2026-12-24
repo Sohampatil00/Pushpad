@@ -27,6 +27,7 @@ type Repository interface {
 	GetDeployment(context.Context, string, string) (Deployment, error)
 	GetDeploymentByID(context.Context, string) (Deployment, error)
 	ClaimNextJob(context.Context, time.Duration) (Job, bool)
+	RetryJob(context.Context, string, string, time.Duration) error
 	CompleteJob(context.Context, string, bool, string) error
 	UpdateDeploymentStatus(context.Context, string, string, string, string) error
 	SetContainerID(context.Context, string, string) error

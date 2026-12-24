@@ -73,6 +73,14 @@ UNHEALTHY_THRESHOLD=3
 
 The monitor queues a rollback only after the configured number of consecutive unhealthy samples and only when a prior successful deployment exists.
 
+Worker reliability settings:
+
+```dotenv
+MAX_DEPLOYMENT_ATTEMPTS=3
+```
+
+Transient runtime failures are retried with a five-second, twenty-second, then forty-five-second bounded backoff. Deterministic checkout and build failures are marked failed immediately. Expired leases are eligible for recovery, and a project lock prevents two deployments for the same project from running concurrently within one worker.
+
 Reference development Compose structure:
 
 ```yaml

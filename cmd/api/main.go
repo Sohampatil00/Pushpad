@@ -53,6 +53,10 @@ func main() {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
+	if err := repository.Migrate(ctx, "migrations/005_job_reliability.sql"); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
 
 	var authService *auth.Service
 	if cfg.GitHubClientID != "" && cfg.GitHubClientSecret != "" {

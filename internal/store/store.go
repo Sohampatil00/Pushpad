@@ -210,6 +210,7 @@ func (s *Store) CreateDeployment(ctx context.Context, ownerID, projectID, commit
 	s.events[eventKey] = struct{}{}
 	s.deployments[deployment.ID] = deployment
 	job := Job{ID: newID(), DeploymentID: deployment.ID, Status: "queued", CreatedAt: now}
+	job.AvailableAt = now
 	s.jobs[job.ID] = job
 	return deployment, nil
 }
@@ -261,6 +262,9 @@ func (s *Store) ClaimNextJob(_ context.Context, lease time.Duration) (Job, bool)
 	defer s.mu.Unlock()
 	now := time.Now().UTC()
 	for id, job := range s.jobs {
+		if job.Status == "queued" && job.AvailableAt.After(now) {
+			continue
+		}
 		if job.Status != "queued" && !(job.Status == "leased" && job.LeaseUntil != nil && job.LeaseUntil.Before(now)) {
 			continue
 		}
@@ -272,6 +276,21 @@ func (s *Store) ClaimNextJob(_ context.Context, lease time.Duration) (Job, bool)
 		return job, true
 	}
 	return Job{}, false
+}
+
+func (s *Store) RetryJob(_ context.Context, jobID, message string, delay time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	job, ok := s.jobs[jobID]
+	if !ok {
+		return ErrNotFound
+	}
+	job.Status = "queued"
+	job.LeaseUntil = nil
+	job.AvailableAt = time.Now().UTC().Add(delay)
+	job.LastError = &message
+	s.jobs[jobID] = job
+	return nil
 }
 
 func (s *Store) CompleteJob(_ context.Context, jobID string, failed bool, message string) error {

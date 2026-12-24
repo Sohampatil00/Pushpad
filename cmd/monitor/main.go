@@ -33,7 +33,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer repository.Close()
-	for _, migration := range []string{"migrations/001_initial_schema.sql", "migrations/002_backfill_webhook_secrets.sql", "migrations/003_runtime_metrics.sql", "migrations/004_auth_sessions.sql"} {
+	for _, migration := range []string{"migrations/001_initial_schema.sql", "migrations/002_backfill_webhook_secrets.sql", "migrations/003_runtime_metrics.sql", "migrations/004_auth_sessions.sql", "migrations/005_job_reliability.sql"} {
 		if err := repository.Migrate(context.Background(), migration); err != nil {
 			logger.Error("migration failed", "error", err)
 			os.Exit(1)

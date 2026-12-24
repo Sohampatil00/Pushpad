@@ -119,6 +119,22 @@ func (a *Adapter) Start(ctx context.Context, options runner.RunOptions) (string,
 	return options.ContainerName, output, err
 }
 
+func (a *Adapter) Cleanup(ctx context.Context, options runner.RunOptions, containerID string) error {
+	name := containerID
+	if name == "" {
+		name = options.ContainerName
+	}
+	namespace := a.Namespace
+	if namespace == "" {
+		namespace = "default"
+	}
+	if err := validateName(name, "deployment name"); err != nil {
+		return err
+	}
+	_, err := a.Exec(ctx, "kubectl", "delete", "deployment", name, "-n", namespace, "--ignore-not-found=true")
+	return err
+}
+
 type BuildSpec struct {
 	Namespace          string
 	Name               string
