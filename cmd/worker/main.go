@@ -46,8 +46,12 @@ func main() {
 		os.Exit(1)
 	}
 	service := worker.DefaultService(repository)
-	service.Health = &health.Checker{Host: cfg.RuntimeHost}
-	if cfg.NginxEnabled {
+	if cfg.Runtime == "kubernetes" {
+		service = worker.KubernetesService(repository, cfg.KubernetesNamespace, cfg.KubernetesRegistry)
+	} else {
+		service.Health = &health.Checker{Host: cfg.RuntimeHost}
+	}
+	if cfg.NginxEnabled && cfg.Runtime == "docker" {
 		nginx := router.NewNginx(cfg.NginxConfigDir, cfg.NginxMainConfig)
 		nginx.UpstreamHost = cfg.RuntimeHost
 		if cfg.NginxContainerName != "" {
@@ -57,8 +61,10 @@ func main() {
 			}
 		}
 		service.Router = nginx
+	} else if cfg.NginxEnabled && cfg.Runtime == "kubernetes" {
+		logger.Warn("nginx routing is not enabled for Kubernetes runtime; use an ingress adapter")
 	}
-	logger.Info("worker is ready", "storage_mode", cfg.StorageMode)
+	logger.Info("worker is ready", "storage_mode", cfg.StorageMode, "runtime", cfg.Runtime)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {

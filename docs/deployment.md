@@ -168,7 +168,20 @@ This is a single-host educational staging deployment, not a production multi-ten
 
 ## 3.2 Kubernetes adapter status
 
-The initial Kubernetes adapter generates and applies application Deployment/Service manifests with probes, resource limits, non-root execution, dropped capabilities, and labels. It is not the default runtime yet. Cluster build execution needs Kaniko or BuildKit, and production use needs namespace isolation, service accounts, quotas, network policies, and Pod Security Admission.
+The worker now selects the Kubernetes runtime with `RUNTIME=kubernetes`. It creates a Kaniko Job that clones a public GitHub repository at the exact commit, pushes the image to `KUBERNETES_REGISTRY`, then applies an application Deployment and Service. Build output is collected through `kubectl logs --follow`; the worker waits for both the build Job and application Deployment before promotion.
+
+Example worker configuration:
+
+```dotenv
+RUNTIME=kubernetes
+KUBERNETES_NAMESPACE=pushpad
+KUBERNETES_REGISTRY=ghcr.io/your-user
+STORAGE_MODE=postgres
+```
+
+The worker process needs Kubernetes credentials through the normal kubeconfig or in-cluster service-account mechanism and must have permission to create, get, list, watch, delete, and read logs for Jobs, Deployments, and Services. The current build path supports public repositories and assumes the registry is already authenticated. Before public or multi-tenant use, add namespace-per-tenant isolation, image-pull secrets, quotas, network policies, Pod Security Admission, private-repository credentials, cleanup controllers, and an ingress adapter.
+
+Nginx routing is intentionally disabled in Kubernetes mode because the current Nginx adapter targets host-published Docker ports. Kubernetes deployments should be reached through a future Ingress/Gateway adapter; enabling `NGINX_ENABLED` with `RUNTIME=kubernetes` produces a warning and does not install a misleading host-port route.
 
 ### Terraform module/resource design
 

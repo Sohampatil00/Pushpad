@@ -3,11 +3,14 @@ package worker
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Sohampatil00/Pushpad/internal/deploy"
 	"github.com/Sohampatil00/Pushpad/internal/health"
+	"github.com/Sohampatil00/Pushpad/internal/kubernetes"
 	"github.com/Sohampatil00/Pushpad/internal/runner"
+	platformruntime "github.com/Sohampatil00/Pushpad/internal/runtime"
 	"github.com/Sohampatil00/Pushpad/internal/source"
 	"github.com/Sohampatil00/Pushpad/internal/store"
 )
@@ -15,11 +18,12 @@ import (
 type Service struct {
 	Store         store.Repository
 	Checkout      deploy.Source
-	Runtime       deploy.Runtime
+	Runtime       platformruntime.Runtime
 	Health        deploy.HealthChecker
 	WorkspaceBase string
 	Lease         time.Duration
 	Router        Router
+	ImagePrefix   string
 }
 
 type Router interface {
@@ -61,11 +65,15 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		}
 		phaseErr = s.Store.UpdateDeploymentStatus(ctx, deployment.ID, status, "", "")
 	}
+	imageRef := fmt.Sprintf("pushpad/%s:%s", project.Slug, deployment.ID)
+	if s.ImagePrefix != "" {
+		imageRef = s.ImagePrefix + "/" + strings.TrimPrefix(imageRef, "pushpad/")
+	}
 	result, runErr := deploy.Execute(ctx, deploy.Request{
 		RepositoryFullName: project.RepositoryFullName,
 		CommitSHA:          deployment.CommitSHA,
 		WorkspaceBase:      s.WorkspaceBase,
-		ImageRef:           fmt.Sprintf("pushpad/%s:%s", project.Slug, deployment.ID),
+		ImageRef:           imageRef,
 		ProjectID:          project.ID,
 		DeploymentID:       deployment.ID,
 		ContainerName:      "pushpad-" + deployment.ID,
@@ -113,8 +121,20 @@ func DefaultService(storeInstance store.Repository) *Service {
 	return New(storeInstance, source.NewGit(), runner.NewDocker(), healthChecker{})
 }
 
+func KubernetesService(storeInstance store.Repository, namespace, imagePrefix string) *Service {
+	runtime := kubernetes.New()
+	runtime.Namespace = namespace
+	service := New(storeInstance, source.NewGit(), runtime, noopHealthChecker{})
+	service.ImagePrefix = strings.TrimSuffix(imagePrefix, "/")
+	return service
+}
+
 type healthChecker struct{}
 
 func (healthChecker) Check(ctx context.Context, port int, path string, timeout time.Duration) error {
 	return (&health.Checker{}).Check(ctx, port, path, timeout)
 }
+
+type noopHealthChecker struct{}
+
+func (noopHealthChecker) Check(context.Context, int, string, time.Duration) error { return nil }

@@ -19,10 +19,12 @@ type Docker struct {
 }
 
 type BuildOptions struct {
-	Workspace    string
-	ImageRef     string
-	ProjectID    string
-	DeploymentID string
+	Workspace          string
+	ImageRef           string
+	ProjectID          string
+	DeploymentID       string
+	RepositoryFullName string
+	CommitSHA          string
 }
 
 type RunOptions struct {
@@ -35,6 +37,7 @@ type RunOptions struct {
 	CPU           string
 	Memory        string
 	PIDsLimit     int
+	HealthPath    string
 }
 
 func NewDocker() *Docker {

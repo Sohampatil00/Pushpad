@@ -130,7 +130,27 @@ The current verified slice includes:
 - Runtime metrics collection for CPU, memory, uptime, and health samples.
 - Dedicated monitor process and project metrics API.
 - Configurable automatic rollback after repeated health-check failures.
-- Kubernetes Deployment/Service manifest generation with security defaults.
+- Shared runtime contract used by both Docker and Kubernetes workers.
+- Kubernetes build Jobs using Kaniko, pinned public GitHub commits, and streamed `kubectl logs`.
+- Kubernetes application Deployment/Service creation with readiness waits and security defaults.
+
+### Runtime selection
+
+Docker remains the default local runtime:
+
+```dotenv
+RUNTIME=docker
+```
+
+Kubernetes mode is selected explicitly by the worker:
+
+```dotenv
+RUNTIME=kubernetes
+KUBERNETES_NAMESPACE=pushpad
+KUBERNETES_REGISTRY=ghcr.io/your-user
+```
+
+In Kubernetes mode, the worker does not mount the Docker socket. A Kaniko build Job clones the configured public GitHub repository at the requested commit, pushes the image to `KUBERNETES_REGISTRY`, and the runtime adapter applies a Deployment and Service. The cluster must already provide image-pull credentials for private registries; private GitHub repositories and registry credentials are remaining production hardening work.
 
 OAuth sessions are in-memory during this milestone. Production work must move session state and encrypted provider tokens to durable storage before horizontal scaling or public exposure.
 - Deployment state transition rules.

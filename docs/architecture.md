@@ -33,9 +33,9 @@ Responsible for OAuth callbacks, project configuration, webhook verification, au
 
 Consumes jobs, checks out a commit, builds an image, starts a candidate container, runs health checks, promotes the candidate, and cleans up temporary resources.
 
-### Docker runtime adapter
+### Runtime adapters
 
-Provides a small interface such as `Build`, `Run`, `Stop`, `Remove`, `Inspect`, and `Stats`. The interface allows a future Kubernetes adapter without coupling product logic to Docker commands.
+The deployment service depends on a small runtime contract rather than Docker commands. Docker is the default local adapter. Kubernetes uses a Kaniko Job for image builds and a Deployment/Service pair for application runtime. This keeps worker orchestration, state transitions, logs, and promotion independent of the execution platform.
 
 ### Router
 

@@ -28,6 +28,9 @@ type Config struct {
 	NginxMainConfig      string
 	NginxContainerName   string
 	RuntimeHost          string
+	Runtime              string
+	KubernetesNamespace  string
+	KubernetesRegistry   string
 	AutoRollbackEnabled  bool
 	UnhealthyThreshold   int
 }
@@ -54,6 +57,9 @@ func Load() (Config, error) {
 		NginxMainConfig:      envOr("NGINX_MAIN_CONFIG", "/etc/nginx/nginx.conf"),
 		NginxContainerName:   envOr("NGINX_CONTAINER_NAME", ""),
 		RuntimeHost:          envOr("RUNTIME_HOST", "127.0.0.1"),
+		Runtime:              envOr("RUNTIME", "docker"),
+		KubernetesNamespace:  envOr("KUBERNETES_NAMESPACE", "default"),
+		KubernetesRegistry:   envOr("KUBERNETES_REGISTRY", ""),
 		AutoRollbackEnabled:  envOr("AUTO_ROLLBACK_ENABLED", "false") == "true",
 		UnhealthyThreshold:   intEnvOr("UNHEALTHY_THRESHOLD", 3),
 	}
@@ -62,6 +68,9 @@ func Load() (Config, error) {
 	}
 	if c.BuildTimeoutSeconds <= 0 || c.HealthTimeoutSeconds <= 0 || c.MaxMemoryMB <= 0 {
 		return Config{}, fmt.Errorf("timeout and resource values must be positive")
+	}
+	if c.Runtime != "docker" && c.Runtime != "kubernetes" {
+		return Config{}, fmt.Errorf("RUNTIME must be docker or kubernetes")
 	}
 	return c, nil
 }

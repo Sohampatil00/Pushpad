@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Sohampatil00/Pushpad/internal/runner"
+	platformruntime "github.com/Sohampatil00/Pushpad/internal/runtime"
 	"github.com/Sohampatil00/Pushpad/internal/source"
 )
 
@@ -14,10 +15,7 @@ type Source interface {
 	Checkout(context.Context, string, string, string) error
 }
 
-type Runtime interface {
-	BuildWithLogs(context.Context, runner.BuildOptions, io.Writer) error
-	Start(context.Context, runner.RunOptions) (string, []byte, error)
-}
+type Runtime = platformruntime.Runtime
 
 type HealthChecker interface {
 	Check(context.Context, int, string, time.Duration) error
@@ -46,21 +44,34 @@ type Result struct {
 }
 
 func Execute(ctx context.Context, request Request, checkout Source, runtime Runtime, checker HealthChecker, logs io.Writer) (Result, error) {
-	workspace, err := source.NewWorkspace(request.WorkspaceBase)
-	if err != nil {
-		return Result{}, err
+	workspacePath := ""
+	var cleanup func() error
+	requiresCheckout := true
+	if sourceIndependent, ok := runtime.(platformruntime.SourceIndependentRuntime); ok {
+		requiresCheckout = sourceIndependent.RequiresCheckout()
 	}
-	defer workspace.Cleanup()
-	if err := checkout.Checkout(ctx, request.RepositoryFullName, request.CommitSHA, workspace.Path); err != nil {
-		return Result{}, fmt.Errorf("checkout source: %w", err)
+	if requiresCheckout {
+		workspace, err := source.NewWorkspace(request.WorkspaceBase)
+		if err != nil {
+			return Result{}, err
+		}
+		workspacePath = workspace.Path
+		cleanup = workspace.Cleanup
+		if err := checkout.Checkout(ctx, request.RepositoryFullName, request.CommitSHA, workspace.Path); err != nil {
+			_ = cleanup()
+			return Result{}, fmt.Errorf("checkout source: %w", err)
+		}
 	}
-	if err := runtime.BuildWithLogs(ctx, runner.BuildOptions{Workspace: workspace.Path, ImageRef: request.ImageRef, ProjectID: request.ProjectID, DeploymentID: request.DeploymentID}, logs); err != nil {
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if err := runtime.BuildWithLogs(ctx, runner.BuildOptions{Workspace: workspacePath, ImageRef: request.ImageRef, ProjectID: request.ProjectID, DeploymentID: request.DeploymentID, RepositoryFullName: request.RepositoryFullName, CommitSHA: request.CommitSHA}, logs); err != nil {
 		return Result{}, fmt.Errorf("build image: %w", err)
 	}
 	if request.Phase != nil {
 		request.Phase("starting")
 	}
-	containerID, _, err := runtime.Start(ctx, runner.RunOptions{ImageRef: request.ImageRef, ContainerName: request.ContainerName, ProjectID: request.ProjectID, DeploymentID: request.DeploymentID, HostPort: request.HostPort, ContainerPort: request.ContainerPort, CPU: request.CPU, Memory: request.Memory, PIDsLimit: request.PIDsLimit})
+	containerID, _, err := runtime.Start(ctx, runner.RunOptions{ImageRef: request.ImageRef, ContainerName: request.ContainerName, ProjectID: request.ProjectID, DeploymentID: request.DeploymentID, HostPort: request.HostPort, ContainerPort: request.ContainerPort, CPU: request.CPU, Memory: request.Memory, PIDsLimit: request.PIDsLimit, HealthPath: request.HealthPath})
 	if err != nil {
 		return Result{}, fmt.Errorf("start candidate: %w", err)
 	}

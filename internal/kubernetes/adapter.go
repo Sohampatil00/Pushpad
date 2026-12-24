@@ -3,9 +3,12 @@ package kubernetes
 import (
 	"context"
 	"fmt"
+	"io"
 	"os/exec"
 	"regexp"
 	"strings"
+
+	"github.com/Sohampatil00/Pushpad/internal/runner"
 )
 
 var namePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
@@ -26,16 +29,180 @@ type DeploymentSpec struct {
 
 type Executor func(context.Context, string, ...string) ([]byte, error)
 type ManifestExecutor func(context.Context, string) ([]byte, error)
+type StreamExecutor func(context.Context, io.Writer, string, ...string) error
 
 type Adapter struct {
-	Exec      Executor
-	ApplyExec ManifestExecutor
+	Exec       Executor
+	ApplyExec  ManifestExecutor
+	StreamExec StreamExecutor
+	Namespace  string
 }
 
 func New() *Adapter {
 	return &Adapter{Exec: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, name, args...).CombinedOutput()
-	}}
+	}, Namespace: "default"}
+}
+
+// RequiresCheckout tells the deployment flow that the build system obtains its
+// own source. Kaniko clones the pinned public GitHub repository in a build Job.
+func (a *Adapter) RequiresCheckout() bool { return false }
+
+// BuildWithLogs creates a short-lived Kaniko Job. The Job clones the exact
+// commit into an emptyDir and pushes the resulting image to the configured
+// registry. This keeps Docker out of the worker host when Kubernetes is used.
+func (a *Adapter) BuildWithLogs(ctx context.Context, options runner.BuildOptions, logs io.Writer) error {
+	if err := validateBuildOptions(options); err != nil {
+		return err
+	}
+	namespace := a.Namespace
+	if namespace == "" {
+		namespace = "default"
+	}
+	jobName := "pushpad-build-" + options.DeploymentID
+	manifest, err := GenerateBuildJob(BuildSpec{
+		Namespace: namespace, Name: jobName, RepositoryFullName: options.RepositoryFullName,
+		CommitSHA: options.CommitSHA, ImageRef: options.ImageRef,
+	})
+	if err != nil {
+		return err
+	}
+	if err := a.Apply(ctx, manifest); err != nil {
+		return fmt.Errorf("apply build job: %w", err)
+	}
+	stream := a.StreamExec
+	if stream == nil {
+		stream = func(ctx context.Context, output io.Writer, name string, args ...string) error {
+			command := exec.CommandContext(ctx, name, args...)
+			command.Stdout = output
+			command.Stderr = output
+			return command.Run()
+		}
+	}
+	if err := stream(ctx, logs, "kubectl", "logs", "job/"+jobName, "-n", namespace, "--follow"); err != nil {
+		return fmt.Errorf("stream build job logs: %w", err)
+	}
+	if _, err := a.Exec(ctx, "kubectl", "wait", "--for=condition=complete", "job/"+jobName, "-n", namespace, "--timeout=15m"); err != nil {
+		return fmt.Errorf("wait for build job: %w", err)
+	}
+	return nil
+}
+
+// Start applies the application Deployment and Service and waits for the
+// Deployment to become available before returning to the deployment flow.
+func (a *Adapter) Start(ctx context.Context, options runner.RunOptions) (string, []byte, error) {
+	if err := validateValue(options.ImageRef, "image reference"); err != nil {
+		return "", nil, err
+	}
+	if err := validateName(options.ContainerName, "deployment name"); err != nil {
+		return "", nil, err
+	}
+	namespace := a.Namespace
+	if namespace == "" {
+		namespace = "default"
+	}
+	manifest, err := GenerateDeployment(DeploymentSpec{
+		Namespace: namespace, Name: options.ContainerName, Image: options.ImageRef,
+		ProjectID: options.ProjectID, DeploymentID: options.DeploymentID,
+		ContainerPort: options.ContainerPort, CPURequest: options.CPU, CPULimit: options.CPU,
+		MemoryRequest: options.Memory, MemoryLimit: options.Memory, HealthPath: options.HealthPath,
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	if err := a.Apply(ctx, manifest); err != nil {
+		return "", nil, fmt.Errorf("apply application: %w", err)
+	}
+	output, err := a.Exec(ctx, "kubectl", "wait", "--for=condition=available", "deployment/"+options.ContainerName, "-n", namespace, "--timeout=2m")
+	return options.ContainerName, output, err
+}
+
+type BuildSpec struct {
+	Namespace          string
+	Name               string
+	RepositoryFullName string
+	CommitSHA          string
+	ImageRef           string
+}
+
+func GenerateBuildJob(spec BuildSpec) (string, error) {
+	if err := validateName(spec.Namespace, "namespace"); err != nil {
+		return "", err
+	}
+	if err := validateName(spec.Name, "job name"); err != nil {
+		return "", err
+	}
+	if !regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`).MatchString(spec.RepositoryFullName) {
+		return "", fmt.Errorf("invalid repository")
+	}
+	if !regexp.MustCompile(`^[0-9a-fA-F]{40}$`).MatchString(spec.CommitSHA) {
+		return "", fmt.Errorf("invalid commit SHA")
+	}
+	if err := validateValue(spec.ImageRef, "image reference"); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`apiVersion: batch/v1
+kind: Job
+metadata:
+  name: %s
+  namespace: %s
+  labels:
+    app.kubernetes.io/name: pushpad-build
+    io.pushpad/deployment-id: %s
+spec:
+  ttlSecondsAfterFinished: 86400
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pushpad-build
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: workspace
+          emptyDir: {}
+      initContainers:
+        - name: checkout
+          image: alpine/git:2.47.2
+          command: ["/bin/sh", "-c"]
+          args: ["git clone --no-checkout --depth=1 https://github.com/%s.git /workspace && cd /workspace && git fetch --depth=1 origin %s && git checkout --detach %s"]
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      containers:
+        - name: kaniko
+          image: gcr.io/kaniko-project/executor:v1.23.2
+          args: ["--context=dir:///workspace", "--dockerfile=/workspace/Dockerfile", "--destination=%s", "--snapshot-mode=redo", "--use-new-run"]
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+`, spec.Name, spec.Namespace, spec.Name, spec.RepositoryFullName, spec.CommitSHA, spec.CommitSHA, spec.ImageRef), nil
+}
+
+func validateBuildOptions(options runner.BuildOptions) error {
+	if options.RepositoryFullName == "" || options.CommitSHA == "" {
+		return fmt.Errorf("repository and commit are required for Kubernetes builds")
+	}
+	return nil
+}
+
+func validateValue(value, field string) error {
+	if value == "" || strings.ContainsAny(value, "\r\n\t \"'") {
+		return fmt.Errorf("invalid %s", field)
+	}
+	return nil
 }
 
 func GenerateDeployment(spec DeploymentSpec) (string, error) {
