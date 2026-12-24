@@ -12,6 +12,35 @@ Build a small, understandable alternative to the core workflow of platforms such
 GitHub push -> webhook -> deployment job -> Docker build -> run container -> route subdomain -> stream logs
 ```
 
+## Architecture overview
+
+```mermaid
+flowchart TB
+    U[Developer dashboard]
+    G[GitHub OAuth and webhook]
+    A[Pushpad API / control plane]
+    P[(PostgreSQL)]
+    Q[Deployment job queue]
+    W[Deployment worker]
+    D[Docker build and runtime]
+    N[Nginx reverse proxy]
+    C[Deployed application container]
+
+    U <--> A
+    G --> A
+    A --> P
+    A --> Q
+    Q --> W
+    W --> P
+    W --> D
+    D --> C
+    N --> C
+    U --> N
+    W --> N
+```
+
+The API handles authentication, project configuration, webhook verification, deployment state, and dashboard requests. The worker performs long-running builds and container operations. PostgreSQL stores durable state and logs, while Nginx routes each project subdomain to the currently promoted healthy container.
+
 ## Core features
 
 - GitHub OAuth login and repository selection.
