@@ -12,7 +12,7 @@ import (
 )
 
 type Server struct {
-	Store      *store.Store
+	Store      store.Repository
 	OwnerID    string
 	BaseDomain string
 	Logger     *slog.Logger

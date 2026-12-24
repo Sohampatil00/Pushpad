@@ -1,0 +1,27 @@
+package store
+
+import (
+	"context"
+	"io"
+	"time"
+)
+
+type Repository interface {
+	Close() error
+	Ping(context.Context) error
+	Migrate(context.Context, string) error
+	CreateProject(context.Context, string, string, string, int64, string, string, string) (Project, error)
+	ListProjects(context.Context, string) ([]Project, error)
+	GetProject(context.Context, string, string) (Project, error)
+	GetProjectByID(context.Context, string) (Project, error)
+	CreateDeployment(context.Context, string, string, string, string) (Deployment, error)
+	GetDeployment(context.Context, string, string) (Deployment, error)
+	GetDeploymentByID(context.Context, string) (Deployment, error)
+	ClaimNextJob(context.Context, time.Duration) (Job, bool)
+	CompleteJob(context.Context, string, bool, string) error
+	UpdateDeploymentStatus(context.Context, string, string, string, string) error
+	SetContainerID(context.Context, string, string) error
+	AppendLog(context.Context, string, string, string) error
+	Logs(context.Context, string) ([]Log, error)
+	LogWriter(string) io.Writer
+}

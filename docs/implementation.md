@@ -101,6 +101,8 @@ The project is not done when screens exist. It is done when the full path works 
 
 The initial Go foundation currently uses an in-memory store behind a database-shaped interface so the API and state machine can be tested without downloading external dependencies. The PostgreSQL migration is already present at `migrations/001_initial_schema.sql`. The next persistence task is to add the PostgreSQL adapter and make `STORAGE_MODE=postgres` the staging default; the HTTP contract should remain unchanged.
 
+The PostgreSQL repository implementation is now present in `internal/store/postgres.go`. It uses Go's `database/sql` abstraction; the selected PostgreSQL driver must be registered by the application before running with `STORAGE_MODE=postgres`. The default local mode remains `memory` until the driver dependency is installed.
+
 The current verified slice includes:
 
 - Go API and worker entrypoints.
@@ -118,6 +120,7 @@ The current verified slice includes:
 - Deployment orchestration from checkout through health verification.
 - Worker job processing for successful and failed deployment executions.
 - Persisted deployment log records and container identifiers in the local store.
+- PostgreSQL repository methods and a continuously polling worker entrypoint.
 - Deployment state transition rules.
 - Health and readiness endpoints.
 - Unit and HTTP handler tests.

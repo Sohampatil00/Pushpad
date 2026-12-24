@@ -11,6 +11,8 @@ type Config struct {
 	AppEnv               string
 	HTTPAddr             string
 	DatabaseURL          string
+	StorageMode          string
+	PostgresDriver       string
 	BaseDomain           string
 	LocalUserID          string
 	BuildTimeoutSeconds  int
@@ -24,6 +26,8 @@ func Load() (Config, error) {
 		AppEnv:               envOr("APP_ENV", "development"),
 		HTTPAddr:             envOr("HTTP_ADDR", "127.0.0.1:8080"),
 		DatabaseURL:          envOr("DATABASE_URL", "postgres://pushpad:pushpad@localhost:5432/pushpad?sslmode=disable"),
+		StorageMode:          envOr("STORAGE_MODE", "memory"),
+		PostgresDriver:       envOr("POSTGRES_DRIVER", "pgx"),
 		BaseDomain:           envOr("BASE_DOMAIN", "pushpad.local"),
 		LocalUserID:          envOr("LOCAL_USER_ID", "00000000-0000-0000-0000-000000000001"),
 		MaxCPU:               envOr("MAX_CPU", "1"),

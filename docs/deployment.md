@@ -33,6 +33,8 @@ APP_ENV=development
 HTTP_ADDR=:8080
 BASE_DOMAIN=pushpad.local
 DATABASE_URL=postgres://pushpad:pushpad@localhost:5432/pushpad?sslmode=disable
+STORAGE_MODE=memory
+POSTGRES_DRIVER=pgx
 SESSION_SECRET=replace-with-at-least-32-random-bytes
 ENCRYPTION_KEY=replace-with-32-byte-key
 GITHUB_CLIENT_ID=replace-me

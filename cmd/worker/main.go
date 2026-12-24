@@ -4,9 +4,11 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/Sohampatil00/Pushpad/internal/config"
 	"github.com/Sohampatil00/Pushpad/internal/store"
+	"github.com/Sohampatil00/Pushpad/internal/worker"
 )
 
 func main() {
@@ -16,15 +18,31 @@ func main() {
 		logger.Error("invalid configuration", "error", err)
 		os.Exit(1)
 	}
-	db, err := store.Open(cfg.DatabaseURL)
+	var repository store.Repository
+	if cfg.StorageMode == "postgres" {
+		repository, err = store.OpenPostgres(cfg.PostgresDriver, cfg.DatabaseURL)
+	} else {
+		repository, err = store.Open(cfg.DatabaseURL)
+	}
 	if err != nil {
-		logger.Error("database connection failed", "error", err)
+		logger.Error("store connection failed", "error", err)
 		os.Exit(1)
 	}
-	defer db.Close()
-	if err := db.Ping(context.Background()); err != nil {
+	defer repository.Close()
+	if err := repository.Migrate(context.Background(), "migrations/001_initial_schema.sql"); err != nil {
 		logger.Error("database is unavailable", "error", err)
 		os.Exit(1)
 	}
-	logger.Info("worker foundation is ready", "message", "Docker build execution will be added in the next milestone")
+	service := worker.DefaultService(repository)
+	logger.Info("worker is ready", "storage_mode", cfg.StorageMode)
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		if processed, err := service.RunOnce(context.Background()); err != nil {
+			logger.Error("worker iteration failed", "error", err)
+		} else if processed {
+			logger.Info("deployment job processed")
+		}
+		<-ticker.C
+	}
 }

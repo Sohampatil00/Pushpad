@@ -23,18 +23,23 @@ func main() {
 	}
 
 	ctx := context.Background()
-	db, err := store.Open(cfg.DatabaseURL)
+	var repository store.Repository
+	if cfg.StorageMode == "postgres" {
+		repository, err = store.OpenPostgres(cfg.PostgresDriver, cfg.DatabaseURL)
+	} else {
+		repository, err = store.Open(cfg.DatabaseURL)
+	}
 	if err != nil {
-		logger.Error("database connection failed", "error", err)
+		logger.Error("store connection failed", "error", err)
 		os.Exit(1)
 	}
-	defer db.Close()
-	if err := db.Migrate(ctx, "migrations/001_initial_schema.sql"); err != nil {
+	defer repository.Close()
+	if err := repository.Migrate(ctx, "migrations/001_initial_schema.sql"); err != nil {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
 
-	server := &http.Server{Addr: cfg.HTTPAddr, Handler: (&httpapi.Server{Store: db, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain, Logger: logger}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	server := &http.Server{Addr: cfg.HTTPAddr, Handler: (&httpapi.Server{Store: repository, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain, Logger: logger}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		logger.Info("api listening", "addr", cfg.HTTPAddr)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {

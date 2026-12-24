@@ -13,7 +13,7 @@ import (
 )
 
 type Service struct {
-	Store         *store.Store
+	Store         store.Repository
 	Checkout      deploy.Source
 	Runtime       deploy.Runtime
 	Health        deploy.HealthChecker
@@ -21,7 +21,7 @@ type Service struct {
 	Lease         time.Duration
 }
 
-func New(storeInstance *store.Store, checkout deploy.Source, runtime deploy.Runtime, health deploy.HealthChecker) *Service {
+func New(storeInstance store.Repository, checkout deploy.Source, runtime deploy.Runtime, health deploy.HealthChecker) *Service {
 	return &Service{Store: storeInstance, Checkout: checkout, Runtime: runtime, Health: health, Lease: 15 * time.Minute}
 }
 
@@ -95,7 +95,7 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func DefaultService(storeInstance *store.Store) *Service {
+func DefaultService(storeInstance store.Repository) *Service {
 	return New(storeInstance, source.NewGit(), runner.NewDocker(), healthChecker{})
 }
 
