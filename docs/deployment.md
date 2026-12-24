@@ -174,6 +174,30 @@ terraform destroy
 
 This is a single-host educational staging deployment, not a production multi-tenant architecture. Secrets such as GitHub OAuth credentials must be configured after provisioning through a protected environment or secret manager.
 
+The Terraform stack now also provisions an immutable, scan-on-push ECR repository. The EC2 role can authenticate to ECR and pull images. RDS is opt-in because it creates ongoing cost:
+
+```hcl
+enable_rds        = true
+db_instance_class = "db.t4g.micro"
+db_password       = "use-a-learning-only-password"
+```
+
+When enabled, Terraform creates a private PostgreSQL RDS instance, a two-subnet DB subnet group, and a security group that permits port 5432 only from the Pushpad EC2 security group. The instance is single-AZ for cost control and is not production HA. Terraform outputs the ECR URL and a password-placeholder database URL. Do not store real database passwords in Terraform variables or state for production; use Secrets Manager/SSM and inject them at runtime.
+
+After provisioning:
+
+```bash
+terraform output ecr_repository_url
+terraform output rds_endpoint
+ssh ec2-user@$(terraform output -raw public_ip)
+```
+
+The user-data script starts the Compose stack and logs in to ECR. Review the generated user data and rotate any learning credentials after testing. Destroy the stack when finished:
+
+```bash
+terraform destroy
+```
+
 ## 3.2 Kubernetes adapter status
 
 The worker now selects the Kubernetes runtime with `RUNTIME=kubernetes`. It creates a Kaniko Job that clones a public GitHub repository at the exact commit, pushes the image to `KUBERNETES_REGISTRY`, then applies an application Deployment and Service. Build output is collected through `kubectl logs --follow`; the worker waits for both the build Job and application Deployment before promotion.

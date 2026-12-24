@@ -3,6 +3,7 @@ set -euxo pipefail
 
 dnf update -y
 dnf install -y docker git
+if ! command -v aws >/dev/null 2>&1; then dnf install -y awscli-2; fi
 systemctl enable --now docker
 usermod -aG docker ec2-user
 
@@ -11,8 +12,13 @@ git clone ${repository_url} /opt/pushpad
 cd /opt/pushpad
 mkdir -p .local/nginx/conf.d
 cp .env.example .env
+if [ -n "${database_url}" ]; then
+  sed -i "s#^DATABASE_URL=.*#DATABASE_URL=${database_url}#" .env
+fi
 sed -i 's/^STORAGE_MODE=.*/STORAGE_MODE=postgres/' .env
 sed -i 's/^NGINX_ENABLED=.*/NGINX_ENABLED=true/' .env
 sed -i 's/^RUNTIME_HOST=.*/RUNTIME_HOST=host.docker.internal/' .env
+
+aws ecr get-login-password | docker login --username AWS --password-stdin ${ecr_repository}
 
 docker compose up --build -d

@@ -36,3 +36,28 @@ variable "app_domain" {
   description = "Base domain for Pushpad routing."
   default     = "pushpad.example.com"
 }
+
+variable "enable_rds" {
+  type        = bool
+  description = "Create an RDS PostgreSQL instance for staging. This adds ongoing AWS cost."
+  default     = false
+}
+
+variable "db_instance_class" {
+  type        = string
+  description = "RDS instance class when enable_rds is true."
+  default     = "db.t4g.micro"
+}
+
+variable "db_password" {
+  type        = string
+  description = "PostgreSQL password. Use a secret manager for real environments."
+  sensitive   = true
+  default     = ""
+}
+
+variable "ecr_repository_name" {
+  type        = string
+  description = "ECR repository for Pushpad images."
+  default     = "pushpad"
+}

@@ -139,6 +139,7 @@ The current verified slice includes:
 - Owner-authorized cancellation for queued deployments with atomic job cancellation.
 - Security boundary hardening with rate limits, CSRF protection, production cookie flags, log redaction, encryption-key rotation support, and private-source/registry secret references.
 - Server-Sent Events deployment logs with sequence-based reconnects and a Prometheus-compatible `/metrics` endpoint.
+- AWS staging resources for immutable ECR images, optional private RDS PostgreSQL, restricted database security groups, and EC2 ECR pull permissions.
 
 ### Runtime selection
 

@@ -85,6 +85,100 @@ resource "aws_security_group" "pushpad" {
   }
 }
 
+resource "aws_ecr_repository" "pushpad" {
+  name                 = var.ecr_repository_name
+  image_tag_mutability = "IMMUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "pushpad" {
+  repository = aws_ecr_repository.pushpad.name
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Keep the newest 20 images"
+      selection = {
+        tagStatus   = "any"
+        countType   = "imageCountMoreThan"
+        countNumber = 20
+      }
+      action = { type = "expire" }
+    }]
+  })
+}
+
+resource "aws_subnet" "database_a" {
+  count             = var.enable_rds ? 1 : 0
+  vpc_id            = aws_vpc.pushpad.id
+  cidr_block        = "10.42.10.0/24"
+  availability_zone = data.aws_availability_zones.available.names[0]
+}
+
+resource "aws_subnet" "database_b" {
+  count             = var.enable_rds ? 1 : 0
+  vpc_id            = aws_vpc.pushpad.id
+  cidr_block        = "10.42.11.0/24"
+  availability_zone = data.aws_availability_zones.available.names[1]
+}
+
+resource "aws_security_group" "database" {
+  count       = var.enable_rds ? 1 : 0
+  name        = "pushpad-${var.environment}-database"
+  description = "PostgreSQL access from the Pushpad EC2 host"
+  vpc_id      = aws_vpc.pushpad.id
+
+  ingress {
+    description     = "PostgreSQL from Pushpad host"
+    from_port       = 5432
+    to_port         = 5432
+    protocol        = "tcp"
+    security_groups = [aws_security_group.pushpad.id]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_db_subnet_group" "pushpad" {
+  count      = var.enable_rds ? 1 : 0
+  name       = "pushpad-${var.environment}"
+  subnet_ids = [aws_subnet.database_a[0].id, aws_subnet.database_b[0].id]
+}
+
+resource "aws_db_instance" "pushpad" {
+  count                  = var.enable_rds ? 1 : 0
+  identifier             = "pushpad-${var.environment}"
+  engine                 = "postgres"
+  engine_version         = "16"
+  instance_class         = var.db_instance_class
+  allocated_storage      = 20
+  max_allocated_storage  = 50
+  storage_type           = "gp3"
+  storage_encrypted      = true
+  db_name                = "pushpad"
+  username               = "pushpad"
+  password               = var.db_password
+  port                   = 5432
+  publicly_accessible    = false
+  multi_az               = false
+  skip_final_snapshot    = true
+  deletion_protection    = false
+  backup_retention_period = 1
+  db_subnet_group_name   = aws_db_subnet_group.pushpad[0].name
+  vpc_security_group_ids = [aws_security_group.database[0].id]
+}
+
 resource "aws_iam_role" "ec2" {
   name = "pushpad-${var.environment}-ec2"
   assume_role_policy = jsonencode({
@@ -102,6 +196,23 @@ resource "aws_iam_instance_profile" "ec2" {
   role = aws_iam_role.ec2.name
 }
 
+resource "aws_iam_role_policy" "ecr_read" {
+  name = "pushpad-${var.environment}-ecr-read"
+  role = aws_iam_role.ec2.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = ["ecr:GetAuthorizationToken"]
+      Resource = "*"
+      }, {
+      Effect = "Allow"
+      Action = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+      Resource = aws_ecr_repository.pushpad.arn
+    }]
+  })
+}
+
 resource "aws_instance" "pushpad" {
   ami                         = data.aws_ami.amazon_linux.id
   instance_type               = var.instance_type
@@ -113,6 +224,8 @@ resource "aws_instance" "pushpad" {
 
   user_data = templatefile("${path.module}/user-data.sh.tftpl", {
     repository_url = var.project_repository_url
+    ecr_repository  = aws_ecr_repository.pushpad.repository_url
+    database_url    = var.enable_rds ? "postgres://pushpad:${var.db_password}@${aws_db_instance.pushpad[0].address}:5432/pushpad?sslmode=require" : ""
   })
 
   root_block_device {

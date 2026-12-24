@@ -5,3 +5,7 @@ ssh_key_name         = "your-existing-key-pair"
 admin_cidr           = "203.0.113.10/32"
 project_repository_url = "https://github.com/Sohampatil00/Pushpad.git"
 app_domain           = "pushpad.example.com"
+enable_rds           = false
+db_instance_class    = "db.t4g.micro"
+db_password          = "replace-me-only-for-learning"
+ecr_repository_name  = "pushpad"
