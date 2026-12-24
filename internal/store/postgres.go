@@ -57,16 +57,19 @@ func (s *PostgresStore) CreateProject(ctx context.Context, ownerID, baseDomain, 
 	if !strings.HasPrefix(healthPath, "/") {
 		return Project{}, errors.New("health_path must start with /")
 	}
+	webhookSecret := newWebhookSecret()
 	var project Project
-	err := s.DB.QueryRowContext(ctx, `INSERT INTO projects (owner_id, name, slug, repository_id, repository_full_name, branch, domain, health_path) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,name,slug,repository_id,repository_full_name,branch,domain,health_path,created_at`, ownerID, strings.TrimSpace(name), slug, repositoryID, repositoryFullName, branch, slug+"."+baseDomain, healthPath).Scan(&project.ID, &project.Name, &project.Slug, &project.RepositoryID, &project.RepositoryFullName, &project.Branch, &project.Domain, &project.HealthPath, &project.CreatedAt)
+	var storedSecret []byte
+	err := s.DB.QueryRowContext(ctx, `INSERT INTO projects (owner_id, name, slug, repository_id, repository_full_name, branch, domain, health_path, webhook_secret_ciphertext) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at`, ownerID, strings.TrimSpace(name), slug, repositoryID, repositoryFullName, branch, slug+"."+baseDomain, healthPath, []byte(webhookSecret)).Scan(&project.ID, &project.Name, &project.Slug, &project.RepositoryID, &project.RepositoryFullName, &project.Branch, &project.Domain, &project.HealthPath, &storedSecret, &project.CreatedAt)
 	if err != nil {
 		return Project{}, fmt.Errorf("create project: %w", err)
 	}
+	project.WebhookSecret = string(storedSecret)
 	return project, nil
 }
 
 func (s *PostgresStore) ListProjects(ctx context.Context, ownerID string) ([]Project, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,created_at FROM projects WHERE owner_id=$1 ORDER BY created_at DESC`, ownerID)
+	rows, err := s.DB.QueryContext(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at FROM projects WHERE owner_id=$1 ORDER BY created_at DESC`, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -83,10 +86,13 @@ func (s *PostgresStore) ListProjects(ctx context.Context, ownerID string) ([]Pro
 }
 
 func (s *PostgresStore) GetProject(ctx context.Context, ownerID, projectID string) (Project, error) {
-	return s.getProject(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,created_at FROM projects WHERE id=$1 AND owner_id=$2`, projectID, ownerID)
+	return s.getProject(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at FROM projects WHERE id=$1 AND owner_id=$2`, projectID, ownerID)
 }
 func (s *PostgresStore) GetProjectByID(ctx context.Context, projectID string) (Project, error) {
-	return s.getProject(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,created_at FROM projects WHERE id=$1`, projectID)
+	return s.getProject(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at FROM projects WHERE id=$1`, projectID)
+}
+func (s *PostgresStore) GetProjectBySlug(ctx context.Context, slug string) (Project, error) {
+	return s.getProject(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at FROM projects WHERE slug=$1`, slug)
 }
 
 func (s *PostgresStore) getProject(ctx context.Context, query string, args ...any) (Project, error) {
@@ -242,7 +248,12 @@ func (w postgresLogWriter) Write(data []byte) (int, error) {
 type rowScanner interface{ Scan(...any) error }
 
 func scanProject(row rowScanner, project *Project) error {
-	return row.Scan(&project.ID, &project.Name, &project.Slug, &project.RepositoryID, &project.RepositoryFullName, &project.Branch, &project.Domain, &project.HealthPath, &project.CreatedAt)
+	var secret []byte
+	if err := row.Scan(&project.ID, &project.Name, &project.Slug, &project.RepositoryID, &project.RepositoryFullName, &project.Branch, &project.Domain, &project.HealthPath, &secret, &project.CreatedAt); err != nil {
+		return err
+	}
+	project.WebhookSecret = string(secret)
+	return nil
 }
 func scanDeployment(row rowScanner, deployment *Deployment) error {
 	return row.Scan(&deployment.ID, &deployment.ProjectID, &deployment.CommitSHA, &deployment.SourceEventID, &deployment.Status, &deployment.ImageRef, &deployment.ContainerID, &deployment.FailureCode, &deployment.FailureMessage, &deployment.CreatedAt, &deployment.StartedAt, &deployment.FinishedAt)

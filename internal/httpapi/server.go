@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Sohampatil00/Pushpad/internal/github"
 	"github.com/Sohampatil00/Pushpad/internal/store"
 )
 
@@ -25,6 +26,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/projects", s.projects)
 	mux.HandleFunc("/api/v1/projects/", s.projectRoutes)
 	mux.HandleFunc("/api/v1/deployments/", s.deploymentRoutes)
+	mux.HandleFunc("/webhooks/github/", s.githubWebhook)
 	return requestLogging(mux, s.Logger)
 }
 
@@ -157,6 +159,65 @@ func (s *Server) deploymentRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, deployment)
+}
+
+func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+		return
+	}
+	slug := strings.Trim(strings.TrimPrefix(r.URL.Path, "/webhooks/github/"), "/")
+	if slug == "" {
+		writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", "project was not found")
+		return
+	}
+	project, err := s.Store.GetProjectBySlug(r.Context(), slug)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", "project was not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_BODY", "could not read webhook body")
+		return
+	}
+	defer r.Body.Close()
+	if !github.VerifyWebhookSignature(project.WebhookSecret, body, r.Header.Get("X-Hub-Signature-256")) {
+		writeError(w, http.StatusUnauthorized, "INVALID_WEBHOOK_SIGNATURE", "webhook signature is invalid")
+		return
+	}
+	if r.Header.Get("X-GitHub-Event") != "push" {
+		writeJSON(w, http.StatusAccepted, map[string]any{"accepted": false, "reason": "event ignored"})
+		return
+	}
+	deliveryID := r.Header.Get("X-GitHub-Delivery")
+	if deliveryID == "" {
+		writeError(w, http.StatusBadRequest, "MISSING_DELIVERY_ID", "GitHub delivery ID is required")
+		return
+	}
+	event, err := github.ParsePushEvent(body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_WEBHOOK_PAYLOAD", "webhook payload is invalid")
+		return
+	}
+	if github.BranchFromRef(event.Ref) != project.Branch {
+		writeJSON(w, http.StatusAccepted, map[string]any{"accepted": false, "reason": "branch ignored"})
+		return
+	}
+	deployment, err := s.Store.CreateDeployment(r.Context(), project.OwnerID, project.ID, event.After, deliveryID)
+	if errors.Is(err, store.ErrDuplicateEvent) {
+		writeJSON(w, http.StatusAccepted, map[string]any{"accepted": false, "reason": "delivery already processed"})
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "DEPLOYMENT_NOT_CREATED", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"accepted": true, "deployment_id": deployment.ID})
 }
 
 func decodeJSON(r *http.Request, target any) error {

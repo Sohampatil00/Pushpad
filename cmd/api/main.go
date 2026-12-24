@@ -39,6 +39,10 @@ func main() {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
+	if err := repository.Migrate(ctx, "migrations/002_backfill_webhook_secrets.sql"); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
 
 	server := &http.Server{Addr: cfg.HTTPAddr, Handler: (&httpapi.Server{Store: repository, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain, Logger: logger}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {

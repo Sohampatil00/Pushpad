@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -74,7 +75,7 @@ func (s *Store) CreateProject(_ context.Context, ownerID, baseDomain, name strin
 			return Project{}, errors.New("project already exists")
 		}
 	}
-	project := Project{ID: newID(), OwnerID: ownerID, Name: strings.TrimSpace(name), Slug: slug, RepositoryID: repositoryID, RepositoryFullName: repositoryFullName, Branch: branch, Domain: slug + "." + baseDomain, HealthPath: healthPath, CreatedAt: time.Now().UTC()}
+	project := Project{ID: newID(), OwnerID: ownerID, Name: strings.TrimSpace(name), Slug: slug, RepositoryID: repositoryID, RepositoryFullName: repositoryFullName, Branch: branch, Domain: slug + "." + baseDomain, HealthPath: healthPath, WebhookSecret: newWebhookSecret(), CreatedAt: time.Now().UTC()}
 	s.projects[project.ID] = project
 	return project, nil
 }
@@ -111,6 +112,17 @@ func (s *Store) GetProjectByID(_ context.Context, projectID string) (Project, er
 	return project, nil
 }
 
+func (s *Store) GetProjectBySlug(_ context.Context, slug string) (Project, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, project := range s.projects {
+		if project.Slug == slug {
+			return project, nil
+		}
+	}
+	return Project{}, ErrNotFound
+}
+
 func (s *Store) GetDeploymentByID(_ context.Context, deploymentID string) (Deployment, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -133,7 +145,7 @@ func (s *Store) CreateDeployment(ctx context.Context, ownerID, projectID, commit
 	defer s.mu.Unlock()
 	eventKey := project.ID + ":" + sourceEventID
 	if _, exists := s.events[eventKey]; exists {
-		return Deployment{}, errors.New("webhook event already processed")
+		return Deployment{}, ErrDuplicateEvent
 	}
 	now := time.Now().UTC()
 	deployment := Deployment{ID: newID(), ProjectID: project.ID, CommitSHA: commitSHA, SourceEventID: sourceEventID, Status: "queued", CreatedAt: now}
@@ -278,6 +290,7 @@ func (s *Store) LogWriter(deploymentID string) io.Writer {
 }
 
 var ErrNotFound = errors.New("not found")
+var ErrDuplicateEvent = errors.New("webhook event already processed")
 
 func makeSlug(name string) string {
 	value := strings.ToLower(strings.TrimSpace(name))
@@ -305,4 +318,13 @@ func newID() string {
 	bytes[6] = (bytes[6] & 0x0f) | 0x40
 	bytes[8] = (bytes[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", bytes[0:4], bytes[4:6], bytes[6:8], bytes[8:10], bytes[10:16])
+}
+
+func newWebhookSecret() string {
+	bytes := make([]byte, 32)
+	if _, err := rand.Read(bytes); err != nil {
+		panic(err)
+	}
+	hash := sha256.Sum256(bytes)
+	return fmt.Sprintf("%x", hash[:])
 }

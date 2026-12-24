@@ -34,6 +34,10 @@ func main() {
 		logger.Error("database is unavailable", "error", err)
 		os.Exit(1)
 	}
+	if err := repository.Migrate(context.Background(), "migrations/002_backfill_webhook_secrets.sql"); err != nil {
+		logger.Error("database migration failed", "error", err)
+		os.Exit(1)
+	}
 	service := worker.DefaultService(repository)
 	logger.Info("worker is ready", "storage_mode", cfg.StorageMode)
 	ticker := time.NewTicker(2 * time.Second)

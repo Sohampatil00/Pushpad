@@ -14,6 +14,7 @@ type Repository interface {
 	ListProjects(context.Context, string) ([]Project, error)
 	GetProject(context.Context, string, string) (Project, error)
 	GetProjectByID(context.Context, string) (Project, error)
+	GetProjectBySlug(context.Context, string) (Project, error)
 	CreateDeployment(context.Context, string, string, string, string) (Deployment, error)
 	GetDeployment(context.Context, string, string) (Deployment, error)
 	GetDeploymentByID(context.Context, string) (Deployment, error)

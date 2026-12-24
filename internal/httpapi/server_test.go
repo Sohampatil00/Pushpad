@@ -1,6 +1,9 @@
 package httpapi
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -72,5 +75,48 @@ func TestProjectAuthorizationBoundary(t *testing.T) {
 	server.Handler().ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/v1/projects/"+project.ID, nil))
 	if response.Code != http.StatusNotFound {
 		t.Fatalf("expected hidden project, got %d", response.Code)
+	}
+}
+
+func TestGitHubWebhookVerifiesAndDeduplicates(t *testing.T) {
+	server := &Server{Store: store.New(), OwnerID: "local-user", BaseDomain: "pushpad.local"}
+	project, err := server.Store.CreateProject(nil, "local-user", "pushpad.local", "demo-app", 123, "soham/demo-app", "main", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"ref":"refs/heads/main","after":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`)
+	mac := hmac.New(sha256.New, []byte(project.WebhookSecret))
+	_, _ = mac.Write(body)
+	signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	request := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/github/demo-app", strings.NewReader(string(body)))
+		req.Header.Set("X-GitHub-Event", "push")
+		req.Header.Set("X-GitHub-Delivery", "delivery-123")
+		req.Header.Set("X-Hub-Signature-256", signature)
+		response := httptest.NewRecorder()
+		server.Handler().ServeHTTP(response, req)
+		return response
+	}
+	if response := request(); response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), `"accepted":true`) {
+		t.Fatalf("unexpected webhook response: %d %s", response.Code, response.Body.String())
+	}
+	if response := request(); response.Code != http.StatusAccepted || !strings.Contains(response.Body.String(), "already processed") {
+		t.Fatalf("unexpected duplicate response: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestGitHubWebhookRejectsInvalidSignature(t *testing.T) {
+	server := &Server{Store: store.New(), OwnerID: "local-user", BaseDomain: "pushpad.local"}
+	if _, err := server.Store.CreateProject(nil, "local-user", "pushpad.local", "demo-app", 123, "soham/demo-app", "main", "/"); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/github/demo-app", strings.NewReader(`{"ref":"refs/heads/main","after":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}`))
+	req.Header.Set("X-GitHub-Event", "push")
+	req.Header.Set("X-GitHub-Delivery", "delivery-123")
+	req.Header.Set("X-Hub-Signature-256", "sha256=invalid")
+	response := httptest.NewRecorder()
+	server.Handler().ServeHTTP(response, req)
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", response.Code)
 	}
 }

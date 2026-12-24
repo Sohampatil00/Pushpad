@@ -122,6 +122,7 @@ The current verified slice includes:
 - Persisted deployment log records and container identifiers in the local store.
 - PostgreSQL repository methods and a continuously polling worker entrypoint.
 - Owner-scoped deployment log retrieval through the API.
+- Signed GitHub push webhook handling with branch filtering and delivery deduplication.
 - Deployment state transition rules.
 - Health and readiness endpoints.
 - Unit and HTTP handler tests.

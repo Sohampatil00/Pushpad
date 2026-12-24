@@ -12,6 +12,7 @@ type Project struct {
 	Branch             string    `json:"branch"`
 	Domain             string    `json:"domain"`
 	HealthPath         string    `json:"health_path"`
+	WebhookSecret      string    `json:"-"`
 	ActiveDeploymentID *string   `json:"active_deployment_id"`
 	CreatedAt          time.Time `json:"created_at"`
 }

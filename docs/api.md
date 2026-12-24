@@ -62,6 +62,18 @@ Validation requirements:
 4. Use `X-GitHub-Delivery` as an idempotency key.
 5. Return quickly after enqueueing.
 
+Webhook result examples:
+
+```json
+{"accepted":true,"deployment_id":"b88bb0bc-9c04-49bb-bd4a-27e48d01aa91"}
+```
+
+Ignored branch or duplicate delivery:
+
+```json
+{"accepted":false,"reason":"branch ignored"}
+```
+
 ## 5. Monitoring
 
 | Method | Path | Purpose |
