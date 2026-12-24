@@ -143,6 +143,29 @@ For a student-sized staging environment:
 
 Choose one compute path first. ECS is easier to operate; Kubernetes is more educational but adds substantial operational complexity.
 
+### Terraform single-host staging
+
+The repository includes a low-cost EC2 staging configuration under `infra/terraform`. It provisions a VPC, public subnet, security group, encrypted EC2 volume, IAM instance profile, and Elastic IP. The instance installs Docker and starts the Compose stack.
+
+```bash
+cd infra/terraform
+cp terraform.tfvars.example terraform.tfvars
+# edit terraform.tfvars: key pair, administrator CIDR, region, and domain
+terraform init
+terraform fmt -recursive
+terraform validate
+terraform plan
+terraform apply
+```
+
+Do not commit `terraform.tfvars` or Terraform state. Restrict `admin_cidr` to your own IP, review the plan, and destroy the learning environment when finished:
+
+```bash
+terraform destroy
+```
+
+This is a single-host educational staging deployment, not a production multi-tenant architecture. Secrets such as GitHub OAuth credentials must be configured after provisioning through a protected environment or secret manager.
+
 ### Terraform module/resource design
 
 ```text

@@ -1,0 +1,7 @@
+aws_region           = "ap-south-1"
+environment          = "staging"
+instance_type        = "t3.small"
+ssh_key_name         = "your-existing-key-pair"
+admin_cidr           = "203.0.113.10/32"
+project_repository_url = "https://github.com/Sohampatil00/Pushpad.git"
+app_domain           = "pushpad.example.com"
