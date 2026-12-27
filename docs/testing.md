@@ -46,3 +46,42 @@ Test unauthorized project access, invalid signatures, replayed delivery IDs, ove
 ## 4. Test fixtures
 
 Maintain tiny repositories for: successful Go app, successful Node app, missing Dockerfile, failing build, unhealthy app, long-running app, and log-heavy app.
+
+## 5. Automated integration test commands
+
+Pushpad separates fast deterministic tests from integration tests that exercise disposable infrastructure.
+
+## Fast checks
+
+```bash
+go test ./...
+go vet ./...
+node --check web/app.js
+make check
+```
+
+The `integration` package includes an always-on lifecycle test. It creates a project through the HTTP API, queues a deployment, processes it through the worker, verifies the fake runtime phases, persists build logs, checks the promoted deployment response, and validates the terminal Server-Sent Events stream. It also verifies that a cancelled queued deployment never reaches the runtime.
+
+## PostgreSQL integration
+
+```bash
+go test -tags=integration ./integration -run TestPostgresPersistence -v
+```
+
+This starts a disposable PostgreSQL 16 container, applies migrations `001` through `005`, writes a project/deployment/log, closes the connection, reopens it, and verifies all records remain available. Docker is the only external prerequisite.
+
+## Real Docker runner integration
+
+```bash
+go test -tags=integration ./integration -run TestDockerRunner -v
+```
+
+This builds `examples/demo-app` with the same Docker runner used by the worker, starts it with the platform's resource and hardening flags, polls its HTTP endpoint, and removes the container and image afterward.
+
+Run both external suites with:
+
+```bash
+make integration-test
+```
+
+The tagged suites intentionally do not contact AWS. A Docker-unavailable environment skips those tests with an explicit reason; a Docker-enabled CI runner executes them.
