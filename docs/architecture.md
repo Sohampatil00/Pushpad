@@ -76,7 +76,7 @@ An application container is not a sufficient security boundary for hostile code.
 
 ## 7. Technology choice
 
-Recommended baseline: Go API and worker, PostgreSQL, Docker Engine, Nginx, and a small web UI. Node.js is also acceptable, but the platform benefits from Go’s simple concurrency model and single-binary deployment. Use Terraform only once the local architecture is stable.
+Recommended baseline: Go API and worker, PostgreSQL, Docker Engine, Nginx, and a small web UI. Node.js is also acceptable, but the platform benefits from Go’s simple concurrency model and single-binary deployment.
 
 ## 8. Deployment state transition table
 

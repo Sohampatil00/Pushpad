@@ -102,7 +102,7 @@ Only the worker may move a deployment from `building` onward. The API may reques
 
 ## 4. Retention
 
-For a local demo, retain deployment logs indefinitely. For an AWS deployment, make log retention configurable, for example 14 days, and keep deployment metadata longer than raw logs.
+For a local demo, retain deployment logs indefinitely. In a larger installation, make log retention configurable and keep deployment metadata longer than raw logs.
 
 ## 5. Reference SQL schema
 

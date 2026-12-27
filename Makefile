@@ -1,4 +1,4 @@
-.PHONY: test vet check compose-up compose-down terraform-fmt terraform-validate
+.PHONY: test vet check compose-up compose-down
 
 test:
 	go test ./...
@@ -16,10 +16,3 @@ compose-up:
 
 compose-down:
 	docker compose down
-
-terraform-fmt:
-	terraform -chdir=infra/terraform fmt -recursive
-
-terraform-validate:
-	terraform -chdir=infra/terraform init -backend=false
-	terraform -chdir=infra/terraform validate

@@ -36,13 +36,7 @@ Deliverables: job leases, retry policy, audit trail, secret redaction, rate limi
 
 Exit criteria: failure-injection tests show that a bad deployment cannot replace a healthy one.
 
-## Milestone 6 — AWS deployment
-
-Deliverables: Terraform modules, ECR, managed PostgreSQL or documented self-hosted database, TLS, DNS, monitoring, and CI for Pushpad itself.
-
-Exit criteria: the platform can deploy a test application in a low-cost AWS environment with documented teardown.
-
-## Milestone 7 — Kubernetes adapter
+## Milestone 6 — Kubernetes adapter
 
 Deliverables: Kubernetes Jobs for builds, Deployments for runtime, namespaces, resource quotas, ingress, and cleanup controllers.
 

@@ -15,7 +15,7 @@ internal/metrics/        resource sampling
 internal/store/          PostgreSQL queries and migrations
 web/                     dashboard
 migrations/              SQL migrations
-deploy/                  Docker Compose, Terraform, Kubernetes manifests
+deploy/                  Docker Compose, Nginx, Kubernetes manifests
 ```
 
 ## 2. Build sequence
@@ -54,11 +54,8 @@ deploy/                  Docker Compose, Terraform, Kubernetes manifests
 - Validate the generated config before reload.
 - Add rollback action with confirmation and audit event.
 
-### Phase E: AWS and Kubernetes
+### Phase E: Kubernetes
 
-- Containerize the control plane and worker.
-- Use Terraform for VPC, security groups, database, registry, and compute.
-- Move artifacts to S3/ECR as appropriate.
 - Add a Kubernetes runner using Jobs and Deployments.
 - Add ingress, namespaces, quotas, and network policies.
 
@@ -139,7 +136,6 @@ The current verified slice includes:
 - Owner-authorized cancellation for queued deployments with atomic job cancellation.
 - Security boundary hardening with rate limits, CSRF protection, production cookie flags, log redaction, encryption-key rotation support, and private-source/registry secret references.
 - Server-Sent Events deployment logs with sequence-based reconnects and a Prometheus-compatible `/metrics` endpoint.
-- AWS staging resources for immutable ECR images, optional private RDS PostgreSQL, restricted database security groups, and EC2 ECR pull permissions.
 
 ### Runtime selection
 

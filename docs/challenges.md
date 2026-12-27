@@ -32,7 +32,7 @@ OAuth state, token storage, revoked permissions, repository renames, webhook rep
 
 ### Resource cleanup and cost
 
-Images, build workspaces, stopped containers, logs, and cloud resources accumulate. Cleanup bugs create disk exhaustion locally and unexpected AWS bills. Every resource should carry Pushpad ownership metadata and have a tested cleanup path.
+Images, build workspaces, stopped containers, and logs accumulate. Cleanup bugs create disk exhaustion locally. Every resource should carry Pushpad ownership metadata and have a tested cleanup path.
 
 ### Kubernetes complexity
 
@@ -50,7 +50,7 @@ AI-assisted coding can produce a convincing UI and large amounts of code quickly
 - Infrastructure code may create expensive public resources.
 - A generated test suite may test functions but miss failure recovery.
 
-Use AI for scaffolding, boilerplate, test generation, and documentation. Personally review every line involving command execution, authentication, authorization, secrets, Docker, Kubernetes, Terraform, SQL migrations, and deployment promotion. Require a test or a written reason for each security-sensitive decision.
+Use AI for scaffolding, boilerplate, test generation, and documentation. Personally review every line involving command execution, authentication, authorization, secrets, Docker, Kubernetes, SQL migrations, and deployment promotion. Require a test or a written reason for each security-sensitive decision.
 
 ## 4. Hardcoding risks
 
@@ -59,7 +59,7 @@ Writing everything manually gives better understanding, but it is easy to spend 
 - Underestimating operational edge cases.
 - Building a custom queue or proxy instead of using proven components.
 - Delaying integration tests until the system is too large to debug.
-- Hardcoding environment-specific URLs, ports, credentials, and AWS IDs.
+- Hardcoding environment-specific URLs, ports, and credentials.
 - Mixing Docker commands into business logic so Kubernetes becomes impossible later.
 
 Use standard libraries and mature components, but keep the product-specific state machine and runtime adapter understandable.
@@ -77,7 +77,7 @@ For a strong portfolio project, stop the first public demo at:
 7. Rollback between immutable images.
 8. Basic container metrics.
 
-This is enough to demonstrate GitHub integration, distributed job processing, containerization, networking, observability, failure handling, and infrastructure thinking. Kubernetes and Terraform then strengthen the project as extensions instead of becoming blockers.
+This is enough to demonstrate GitHub integration, distributed job processing, containerization, networking, observability, and failure handling. Kubernetes can strengthen the project as an extension instead of becoming a blocker.
 
 ## 6. Academic evaluation angle
 

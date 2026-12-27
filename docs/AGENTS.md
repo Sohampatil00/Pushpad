@@ -19,7 +19,7 @@ Pushpad is a student-built deployment platform. The project prioritizes a transp
 - PostgreSQL for durable state.
 - Docker behind a runtime interface.
 - Nginx for the first reverse proxy.
-- Terraform only for repeatable infrastructure after local behavior is stable.
+- Keep infrastructure configuration optional and separate from the local MVP.
 - Kubernetes through a separate adapter, not embedded in core product logic.
 
 ## Change workflow

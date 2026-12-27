@@ -2,7 +2,7 @@
 
 Pushpad is a self-hosted deployment platform that connects GitHub repositories, builds applications in isolated containers, and exposes successful deployments through subdomains.
 
-The project is intentionally designed as a TY-student capstone: the first release is a single-node MVP that demonstrates the complete deployment lifecycle. Kubernetes, Terraform, AWS, stronger isolation, and horizontal scaling are staged as later milestones.
+The project is intentionally designed as a TY-student capstone: the first release is a single-node MVP that demonstrates the complete deployment lifecycle. Kubernetes, stronger isolation, and horizontal scaling are optional extensions.
 
 ## Project goal
 
@@ -59,9 +59,8 @@ The API handles authentication, project configuration, webhook verification, dep
 1. Local single-node deployment engine.
 2. GitHub OAuth, repository connection, and webhooks.
 3. Dashboard, logs, health checks, and rollback.
-4. Nginx routing and HTTPS in a development/staging environment.
-5. AWS deployment with Terraform.
-6. Kubernetes adapter and production-grade isolation.
+4. Nginx routing and optional HTTPS in a development/staging environment.
+5. Kubernetes adapter and production-grade isolation.
 
 ## What is deliberately out of scope for v1
 

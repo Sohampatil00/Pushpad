@@ -38,15 +38,3 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build platform image
         run: docker build --tag pushpad:ci .
-
-  terraform:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
-      - name: Terraform format check
-        run: terraform -chdir=infra/terraform fmt -check -recursive
-      - name: Terraform init
-        run: terraform -chdir=infra/terraform init -backend=false
-      - name: Terraform validate
-        run: terraform -chdir=infra/terraform validate

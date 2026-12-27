@@ -56,4 +56,4 @@ Before exposing Pushpad publicly, test authorization boundaries, webhook forgery
 | Path traversal | Host file read/write | Fixed workspace and canonical path checks | Traversal fixture |
 | Log flooding | Disk exhaustion or browser freeze | Byte/line limits, retention, UI virtualization | Log-volume test |
 | Rollback authorization bypass | Unauthorized code promotion | Require project access and successful target status | Negative API test |
-| Terraform public exposure | Data leak or unexpected bill | Private defaults, least privilege, plan review, cost limits | Terraform review checklist |
+| Public deployment exposure | Data leak or unexpected cost | Private defaults, least privilege, review, cost limits | Deployment review checklist |
