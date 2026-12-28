@@ -62,6 +62,11 @@ func (s *Service) Begin() (string, string, error) {
 		return "", "", err
 	}
 	s.mu.Lock()
+	for key, expires := range s.states {
+		if time.Now().After(expires) {
+			delete(s.states, key)
+		}
+	}
 	s.states[state] = time.Now().Add(10 * time.Minute)
 	s.mu.Unlock()
 	return state, s.Provider.AuthorizationURL(state), nil
@@ -82,6 +87,9 @@ func (s *Service) Complete(ctx context.Context, state, code string) (string, git
 	user, err := s.Provider.GetUser(ctx, token)
 	if err != nil {
 		return "", github.User{}, err
+	}
+	if user.ID <= 0 || user.Login == "" {
+		return "", github.User{}, errors.New("invalid GitHub identity")
 	}
 	storedUser, err := s.users.UpsertGitHubUser(ctx, user.ID, user.Login, user.AvatarURL)
 	if err != nil {
@@ -110,19 +118,23 @@ func (s *Service) SessionFromRequest(r *http.Request) (Session, bool) {
 	if err != nil {
 		return Session{}, false
 	}
-	record, err := s.users.GetSession(context.Background(), hashToken(cookie.Value))
+	record, err := s.users.GetSession(r.Context(), hashToken(cookie.Value))
 	if err != nil {
 		return Session{}, false
 	}
-	ciphertext, err := s.users.GetOAuthToken(context.Background(), record.UserID)
-	if err != nil {
-		return Session{}, false
-	}
-	token, err := s.decrypt(ciphertext)
+	token, err := s.TokenForUser(r.Context(), record.UserID)
 	if err != nil {
 		return Session{}, false
 	}
 	return Session{UserID: record.UserID, GitHubToken: token, ExpiresAt: record.ExpiresAt}, true
+}
+
+func (s *Service) TokenForUser(ctx context.Context, userID string) (string, error) {
+	ciphertext, err := s.users.GetOAuthToken(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	return s.decrypt(ciphertext)
 }
 
 func (s *Service) HasSession(r *http.Request) bool { _, ok := s.SessionFromRequest(r); return ok }

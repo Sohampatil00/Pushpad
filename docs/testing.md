@@ -68,7 +68,7 @@ The `integration` package includes an always-on lifecycle test. It creates a pro
 go test -tags=integration ./integration -run TestPostgresPersistence -v
 ```
 
-This starts a disposable PostgreSQL 16 container, applies migrations `001` through `005`, writes a project/deployment/log, closes the connection, reopens it, and verifies all records remain available. Docker is the only external prerequisite.
+This starts a disposable PostgreSQL 16 container, applies all ordered migrations, verifies persistence across reconnects, runs the worker against PostgreSQL, checks the single active deployment invariant and duplicate delivery handling, and verifies deployment audit events. Docker is the only external prerequisite.
 
 ## Real Docker runner integration
 

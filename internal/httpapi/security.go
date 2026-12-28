@@ -40,9 +40,6 @@ func (l *RateLimiter) Allow(key string) bool {
 }
 
 func clientKey(r *http.Request) string {
-	if forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0]); forwarded != "" {
-		return forwarded
-	}
 	host := r.RemoteAddr
 	if index := strings.LastIndex(host, ":"); index > 0 {
 		host = host[:index]
@@ -74,7 +71,7 @@ func rateLimited(next http.Handler) http.Handler {
 func csrfProtected(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
-			if _, err := r.Cookie("pushpad_session"); err == nil && !strings.HasPrefix(r.URL.Path, "/webhooks/") && !strings.HasPrefix(r.URL.Path, "/auth/") {
+			if _, err := r.Cookie("pushpad_session"); err == nil && !strings.HasPrefix(r.URL.Path, "/webhooks/") {
 				cookie, cookieErr := r.Cookie("pushpad_csrf")
 				if cookieErr != nil || cookie.Value == "" || cookie.Value != r.Header.Get("X-CSRF-Token") {
 					writeError(w, http.StatusForbidden, "CSRF_FAILED", "CSRF token is missing or invalid")

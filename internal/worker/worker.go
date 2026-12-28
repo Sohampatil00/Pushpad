@@ -18,17 +18,22 @@ import (
 )
 
 type Service struct {
-	Store         store.Repository
-	Checkout      deploy.Source
-	Runtime       platformruntime.Runtime
-	Health        deploy.HealthChecker
-	WorkspaceBase string
-	Lease         time.Duration
-	Router        Router
-	ImagePrefix   string
-	MaxAttempts   int
-	locks         sync.Mutex
-	projectLocks  map[string]bool
+	Store              store.Repository
+	Checkout           deploy.Source
+	Runtime            platformruntime.Runtime
+	Health             deploy.HealthChecker
+	WorkspaceBase      string
+	Lease              time.Duration
+	Router             Router
+	ImagePrefix        string
+	MaxAttempts        int
+	ExecutionTimeout   time.Duration
+	HealthTimeout      time.Duration
+	CPU                string
+	Memory             string
+	CheckoutForProject func(context.Context, store.Project) (deploy.Source, error)
+	locks              sync.Mutex
+	projectLocks       map[string]bool
 }
 
 type Router interface {
@@ -38,9 +43,12 @@ type Router interface {
 type DeploymentRouter interface {
 	PromoteDeployment(context.Context, string, string) error
 }
+type EndpointRouter interface {
+	PromoteEndpoint(context.Context, string, string, int) error
+}
 
 func New(storeInstance store.Repository, checkout deploy.Source, runtime deploy.Runtime, health deploy.HealthChecker) *Service {
-	return &Service{Store: storeInstance, Checkout: checkout, Runtime: runtime, Health: health, Lease: 15 * time.Minute, MaxAttempts: 3, projectLocks: make(map[string]bool)}
+	return &Service{Store: storeInstance, Checkout: checkout, Runtime: runtime, Health: health, Lease: 20 * time.Minute, MaxAttempts: 3, ExecutionTimeout: 15 * time.Minute, HealthTimeout: 60 * time.Second, CPU: "1", Memory: "512m", projectLocks: make(map[string]bool)}
 }
 
 func (s *Service) RunOnce(ctx context.Context) (bool, error) {
@@ -67,6 +75,12 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	defer s.releaseProject(project.ID)
+	switch deployment.Status {
+	case "promoted", "superseded", "rolled_back":
+		return true, s.Store.CompleteJob(ctx, job.ID, false, "")
+	case "cancelled", "failed":
+		return true, s.Store.CompleteJob(ctx, job.ID, true, deployment.Status)
+	}
 	if deployment.Status != "queued" {
 		if err := s.Store.UpdateDeploymentStatus(ctx, deployment.ID, "queued", "", ""); err != nil {
 			_ = s.Store.CompleteJob(ctx, job.ID, true, "deployment could not be recovered")
@@ -78,39 +92,52 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		return true, err
 	}
 
-	var phaseErr error
-	phase := func(status string) {
-		if phaseErr != nil {
-			return
-		}
-		phaseErr = s.Store.UpdateDeploymentStatus(ctx, deployment.ID, status, "", "")
+	phase := func(status string) error {
+		return s.Store.UpdateDeploymentStatus(ctx, deployment.ID, status, "", "")
 	}
 	imageRef := fmt.Sprintf("pushpad/%s:%s", project.Slug, deployment.ID)
 	if s.ImagePrefix != "" {
 		imageRef = s.ImagePrefix + "/" + strings.TrimPrefix(imageRef, "pushpad/")
 	}
-	runOptions := runner.RunOptions{ImageRef: imageRef, ContainerName: "pushpad-" + deployment.ID, ProjectID: project.ID, DeploymentID: deployment.ID, HostPort: 49152, ContainerPort: 8080, CPU: "1", Memory: "512m", PIDsLimit: 128, HealthPath: project.HealthPath}
-	result, runErr := deploy.Execute(ctx, deploy.Request{
-		RepositoryFullName: project.RepositoryFullName,
-		CommitSHA:          deployment.CommitSHA,
-		WorkspaceBase:      s.WorkspaceBase,
-		ImageRef:           imageRef,
-		ProjectID:          project.ID,
-		DeploymentID:       deployment.ID,
-		ContainerName:      runOptions.ContainerName,
-		HostPort:           49152,
-		ContainerPort:      8080,
-		CPU:                "1",
-		Memory:             "512m",
-		PIDsLimit:          128,
-		HealthPath:         project.HealthPath,
-		HealthTimeout:      60 * time.Second,
-		Phase:              phase,
-	}, s.Checkout, s.Runtime, s.Health, security.RedactingWriter{Destination: s.Store.LogWriter(deployment.ID)})
-	if phaseErr != nil {
-		runErr = phaseErr
+	runOptions := runner.RunOptions{ImageRef: imageRef, ContainerName: "pushpad-" + deployment.ID, ProjectID: project.ID, DeploymentID: deployment.ID, HostPort: 49152, ContainerPort: 8080, CPU: s.CPU, Memory: s.Memory, PIDsLimit: 128, HealthPath: project.HealthPath}
+	if _, ok := s.Runtime.(platformruntime.EndpointRuntime); ok {
+		runOptions.HostPort = 0
+	}
+	if job.Attempts > 1 {
+		if cleanup, ok := s.Runtime.(platformruntime.CleanupRuntime); ok {
+			_ = cleanup.Cleanup(ctx, runOptions, "")
+		}
+	}
+	checkout := s.Checkout
+	var runErr error
+	if s.CheckoutForProject != nil {
+		checkout, runErr = s.CheckoutForProject(ctx, project)
+	}
+	var result deploy.Result
+	if runErr == nil {
+		runCtx, cancel := context.WithTimeout(ctx, s.ExecutionTimeout)
+		result, runErr = deploy.Execute(runCtx, deploy.Request{
+			RepositoryFullName: project.RepositoryFullName,
+			CommitSHA:          deployment.CommitSHA,
+			WorkspaceBase:      s.WorkspaceBase,
+			ImageRef:           imageRef,
+			ProjectID:          project.ID,
+			DeploymentID:       deployment.ID,
+			ContainerName:      runOptions.ContainerName,
+			HostPort:           runOptions.HostPort,
+			ContainerPort:      8080,
+			CPU:                runOptions.CPU,
+			Memory:             runOptions.Memory,
+			PIDsLimit:          128,
+			HealthPath:         project.HealthPath,
+			HealthTimeout:      s.HealthTimeout,
+			Phase:              phase,
+		}, checkout, s.Runtime, s.Health, security.RedactingWriter{Destination: s.Store.LogWriter(deployment.ID)})
+		cancel()
 	}
 	if runErr != nil {
+		// Report a bounded, redacted stage error without storing raw command output.
+		_, _ = (security.RedactingWriter{Destination: s.Store.LogWriter(deployment.ID)}).Write([]byte(runErr.Error()))
 		if cleanup, ok := s.Runtime.(platformruntime.CleanupRuntime); ok {
 			_ = cleanup.Cleanup(ctx, runOptions, result.ContainerID)
 		}
@@ -118,24 +145,28 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 			delay := time.Duration(job.Attempts*job.Attempts) * 5 * time.Second
 			_ = s.Store.AppendLog(ctx, deployment.ID, "system", fmt.Sprintf("transient failure; retrying in %s", delay))
 			_ = s.Store.UpdateDeploymentStatus(ctx, deployment.ID, "queued", "", "")
-			_ = s.Store.RetryJob(ctx, job.ID, runErr.Error(), delay)
+			_ = s.Store.RetryJob(ctx, job.ID, "transient deployment failure", delay)
 			return true, nil
 		}
 		_ = s.Store.AppendLog(ctx, deployment.ID, "system", "deployment execution failed")
-		_ = s.Store.UpdateDeploymentStatus(ctx, deployment.ID, "failed", "DEPLOYMENT_EXECUTION_FAILED", "The deployment execution failed")
+		_ = s.Store.UpdateDeploymentStatus(ctx, deployment.ID, "failed", "DEPLOYMENT_EXECUTION_FAILED", "Deployment failed; inspect the build logs")
 		_ = s.Store.CompleteJob(ctx, job.ID, true, "deployment execution failed")
 		return true, nil
 	}
 	if err := s.Store.SetContainerID(ctx, deployment.ID, result.ContainerID); err != nil {
-		_ = s.Store.CompleteJob(ctx, job.ID, true, "container ID could not be stored")
+		return true, err
+	}
+	if err := s.Store.SetDeploymentEndpoint(ctx, deployment.ID, result.Host, result.Port, imageRef); err != nil {
 		return true, err
 	}
 	if s.Router != nil {
 		var routeErr error
-		if deploymentRouter, ok := s.Router.(DeploymentRouter); ok {
+		if endpointRouter, ok := s.Router.(EndpointRouter); ok && result.Host != "" {
+			routeErr = endpointRouter.PromoteEndpoint(ctx, project.Domain, result.Host, result.Port)
+		} else if deploymentRouter, ok := s.Router.(DeploymentRouter); ok {
 			routeErr = deploymentRouter.PromoteDeployment(ctx, project.Domain, deployment.ID)
 		} else {
-			routeErr = s.Router.Promote(ctx, project.Domain, 49152)
+			routeErr = s.Router.Promote(ctx, project.Domain, result.Port)
 		}
 		if routeErr != nil {
 			if cleanup, ok := s.Runtime.(platformruntime.CleanupRuntime); ok {
@@ -148,11 +179,33 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		}
 	}
 	if err := s.Store.UpdateDeploymentStatus(ctx, deployment.ID, "promoted", "", ""); err != nil {
-		_ = s.Store.CompleteJob(ctx, job.ID, true, "promotion failed")
+		// External routing and database state cannot share a transaction. Restore the
+		// last recorded route when possible and leave the lease recoverable.
+		if project.ActiveDeploymentID != nil && s.Router != nil {
+			if old, readErr := s.Store.GetDeploymentByID(ctx, *project.ActiveDeploymentID); readErr == nil {
+				if router, ok := s.Router.(EndpointRouter); ok && old.RuntimeHost != "" && old.RuntimePort > 0 {
+					_ = router.PromoteEndpoint(ctx, project.Domain, old.RuntimeHost, old.RuntimePort)
+				} else if router, ok := s.Router.(DeploymentRouter); ok {
+					_ = router.PromoteDeployment(ctx, project.Domain, old.ID)
+				}
+			}
+		}
 		return true, err
 	}
 	if err := s.Store.CompleteJob(ctx, job.ID, false, ""); err != nil {
 		return true, err
+	}
+	if project.ActiveDeploymentID != nil && *project.ActiveDeploymentID != deployment.ID {
+		previous, err := s.Store.GetDeploymentByID(ctx, *project.ActiveDeploymentID)
+		if err == nil && previous.Status == "superseded" && previous.ContainerID != nil {
+			if cleanup, ok := s.Runtime.(platformruntime.CleanupRuntime); ok {
+				old := runner.RunOptions{ProjectID: project.ID, DeploymentID: previous.ID, ContainerName: "pushpad-" + previous.ID}
+				if previous.ImageRef != nil {
+					old.ImageRef = *previous.ImageRef
+				}
+				_ = cleanup.Cleanup(ctx, old, *previous.ContainerID)
+			}
+		}
 	}
 	return true, nil
 }
@@ -194,11 +247,11 @@ func (s *Service) retryable(err error) bool {
 }
 
 func DefaultService(storeInstance store.Repository) *Service {
-	return New(storeInstance, source.NewGit(), runner.NewDocker(), healthChecker{})
+	return New(storeInstance, source.NewGit(), runner.NewDocker(), &health.Checker{})
 }
 
 func DockerService(storeInstance store.Repository, githubToken string) *Service {
-	return New(storeInstance, source.NewGitWithToken(githubToken), runner.NewDocker(), healthChecker{})
+	return New(storeInstance, source.NewGitWithToken(githubToken), runner.NewDocker(), &health.Checker{})
 }
 
 func KubernetesService(storeInstance store.Repository, namespace, imagePrefix, githubSecretName, registrySecretName string) *Service {

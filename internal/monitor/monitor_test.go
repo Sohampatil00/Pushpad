@@ -31,6 +31,19 @@ func TestParseBytes(t *testing.T) {
 	}
 }
 
+func TestKubernetesInspectorReadsReadinessAndUsage(t *testing.T) {
+	inspector := &KubernetesInspector{Namespace: "pushpad", Exec: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if args[0] == "get" {
+			return []byte(`{"status":{"availableReplicas":1},"spec":{"template":{"spec":{"containers":[{"resources":{"limits":{"cpu":"1","memory":"512Mi"}}}]}}}}`), nil
+		}
+		return []byte("pod-1 125m 32Mi\n"), nil
+	}}
+	sample, err := inspector.Stats(context.Background(), "pushpad-test")
+	if err != nil || sample.CPUPercent != 12.5 || sample.MemoryBytes != 32*1024*1024 || sample.MemoryLimitBytes != 512*1024*1024 {
+		t.Fatalf("sample: %+v %v", sample, err)
+	}
+}
+
 type monitorInspector struct{}
 
 func (monitorInspector) Stats(context.Context, string) (Sample, error) {

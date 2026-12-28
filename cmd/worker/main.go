@@ -2,14 +2,21 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
+	"os/signal"
+	"syscall"
 	"time"
 
+	"github.com/Sohampatil00/Pushpad/internal/auth"
 	"github.com/Sohampatil00/Pushpad/internal/config"
+	"github.com/Sohampatil00/Pushpad/internal/deploy"
 	"github.com/Sohampatil00/Pushpad/internal/health"
 	"github.com/Sohampatil00/Pushpad/internal/router"
+	"github.com/Sohampatil00/Pushpad/internal/runner"
+	"github.com/Sohampatil00/Pushpad/internal/source"
 	"github.com/Sohampatil00/Pushpad/internal/store"
 	"github.com/Sohampatil00/Pushpad/internal/worker"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -33,23 +40,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer repository.Close()
-	if err := repository.Migrate(context.Background(), "migrations/001_initial_schema.sql"); err != nil {
-		logger.Error("database is unavailable", "error", err)
-		os.Exit(1)
-	}
-	if err := repository.Migrate(context.Background(), "migrations/002_backfill_webhook_secrets.sql"); err != nil {
-		logger.Error("database migration failed", "error", err)
-		os.Exit(1)
-	}
-	if err := repository.Migrate(context.Background(), "migrations/003_runtime_metrics.sql"); err != nil {
-		logger.Error("database migration failed", "error", err)
-		os.Exit(1)
-	}
-	if err := repository.Migrate(context.Background(), "migrations/004_auth_sessions.sql"); err != nil {
-		logger.Error("database migration failed", "error", err)
-		os.Exit(1)
-	}
-	if err := repository.Migrate(context.Background(), "migrations/005_job_reliability.sql"); err != nil {
+	if err := store.MigrateAll(context.Background(), repository, "migrations"); err != nil {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}
@@ -58,8 +49,28 @@ func main() {
 		service = worker.KubernetesService(repository, cfg.KubernetesNamespace, cfg.KubernetesRegistry, cfg.KubernetesGitHubSecret, cfg.KubernetesRegistrySecret)
 	} else {
 		service.Health = &health.Checker{Host: cfg.RuntimeHost}
+		docker := service.Runtime.(*runner.Docker)
+		docker.Network, docker.Host = cfg.DockerNetwork, cfg.RuntimeHost
+		tokens := auth.NewWithEncryptionKeys(nil, repository, cfg.EncryptionKey, cfg.PreviousEncryptionKey)
+		service.CheckoutForProject = func(ctx context.Context, project store.Project) (deploy.Source, error) {
+			if project.OwnerID == cfg.LocalUserID {
+				return source.NewGitWithToken(cfg.GitHubSourceToken), nil
+			}
+			token, err := tokens.TokenForUser(ctx, project.OwnerID)
+			if err != nil {
+				return nil, fmt.Errorf("project GitHub credentials unavailable")
+			}
+			return source.NewGitWithToken(token), nil
+		}
 	}
 	service.MaxAttempts = cfg.MaxDeploymentAttempts
+	service.ExecutionTimeout = time.Duration(cfg.BuildTimeoutSeconds+cfg.HealthTimeoutSeconds) * time.Second
+	service.Lease = service.ExecutionTimeout + 2*time.Minute
+	service.HealthTimeout = time.Duration(cfg.HealthTimeoutSeconds) * time.Second
+	service.CPU, service.Memory = cfg.MaxCPU, fmt.Sprintf("%dMi", cfg.MaxMemoryMB)
+	if cfg.Runtime == "docker" {
+		service.Memory = fmt.Sprintf("%dm", cfg.MaxMemoryMB)
+	}
 	if cfg.NginxEnabled && cfg.Runtime == "docker" {
 		nginx := router.NewNginx(cfg.NginxConfigDir, cfg.NginxMainConfig)
 		nginx.UpstreamHost = cfg.RuntimeHost
@@ -76,12 +87,18 @@ func main() {
 	logger.Info("worker is ready", "storage_mode", cfg.StorageMode, "runtime", cfg.Runtime)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 	for {
-		if processed, err := service.RunOnce(context.Background()); err != nil {
+		if processed, err := service.RunOnce(ctx); err != nil {
 			logger.Error("worker iteration failed", "error", err)
 		} else if processed {
 			logger.Info("deployment job processed")
 		}
-		<-ticker.C
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }

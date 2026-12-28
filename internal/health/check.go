@@ -16,6 +16,10 @@ type Checker struct {
 }
 
 func (c Checker) Check(ctx context.Context, port int, path string, timeout time.Duration) error {
+	return c.CheckHost(ctx, c.Host, port, path, timeout)
+}
+
+func (c Checker) CheckHost(ctx context.Context, host string, port int, path string, timeout time.Duration) error {
 	if port < 1 || port > 65535 {
 		return fmt.Errorf("invalid health-check port")
 	}
@@ -27,9 +31,8 @@ func (c Checker) Check(ctx context.Context, port int, path string, timeout time.
 	}
 	client := c.Client
 	if client == nil {
-		client = &http.Client{Timeout: 3 * time.Second}
+		client = &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
-	host := c.Host
 	if host == "" {
 		host = "127.0.0.1"
 	}

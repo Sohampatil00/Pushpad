@@ -19,6 +19,21 @@ import (
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$`)
 var commitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var repositoryNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+var baseDomainPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
+
+func validateProject(name, baseDomain, repository string, repositoryID int64, branch, healthPath string) error {
+	if len(strings.TrimSpace(name)) > 80 || !repositoryNamePattern.MatchString(repository) || repositoryID <= 0 {
+		return errors.New("invalid project name or GitHub repository")
+	}
+	if !baseDomainPattern.MatchString(baseDomain) || strings.Contains(baseDomain, "..") || !strings.Contains(baseDomain, ".") {
+		return errors.New("invalid base domain")
+	}
+	if len(branch) > 255 || strings.ContainsAny(branch, "\r\n\t ") || len(healthPath) > 2048 || strings.ContainsAny(healthPath, "\r\n\t ") {
+		return errors.New("invalid branch or health path")
+	}
+	return nil
+}
 
 // Store is the local foundation store. Its method surface is deliberately
 // database-shaped so the PostgreSQL adapter can replace it without changing
@@ -109,6 +124,9 @@ func (s *Store) DeleteSession(_ context.Context, tokenHash string) error {
 }
 
 func (s *Store) CreateProject(_ context.Context, ownerID, baseDomain, name string, repositoryID int64, repositoryFullName, branch, healthPath string) (Project, error) {
+	if err := validateProject(name, baseDomain, repositoryFullName, repositoryID, branch, healthPath); err != nil {
+		return Project{}, err
+	}
 	slug := makeSlug(name)
 	if !slugPattern.MatchString(slug) {
 		return Project{}, errors.New("name must produce a valid project slug")
@@ -129,7 +147,7 @@ func (s *Store) CreateProject(_ context.Context, ownerID, baseDomain, name strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, existing := range s.projects {
-		if existing.OwnerID == ownerID && existing.Slug == slug {
+		if existing.Domain == slug+"."+baseDomain {
 			return Project{}, errors.New("project already exists")
 		}
 	}
@@ -192,6 +210,9 @@ func (s *Store) GetDeploymentByID(_ context.Context, deploymentID string) (Deplo
 }
 
 func (s *Store) CreateDeployment(ctx context.Context, ownerID, projectID, commitSHA, sourceEventID string) (Deployment, error) {
+	if sourceEventID == "" || len(sourceEventID) > 255 {
+		return Deployment{}, errors.New("invalid source event ID")
+	}
 	if !commitPattern.MatchString(commitSHA) {
 		return Deployment{}, errors.New("commit_sha must be a 40-character lowercase SHA")
 	}
@@ -279,7 +300,7 @@ func (s *Store) CancelDeployment(_ context.Context, ownerID, deploymentID string
 	deployment.FinishedAt = &now
 	s.deployments[deploymentID] = deployment
 	for id, job := range s.jobs {
-		if job.DeploymentID == deploymentID && job.Status == "queued" {
+		if job.DeploymentID == deploymentID && (job.Status == "queued" || job.Status == "leased") {
 			job.Status = "dead"
 			job.LeaseUntil = nil
 			s.jobs[id] = job
@@ -297,6 +318,16 @@ func (s *Store) ClaimNextJob(_ context.Context, lease time.Duration) (Job, bool)
 			continue
 		}
 		if job.Status != "queued" && !(job.Status == "leased" && job.LeaseUntil != nil && job.LeaseUntil.Before(now)) {
+			continue
+		}
+		blocked := false
+		for _, other := range s.jobs {
+			if other.ID != job.ID && other.Status == "leased" && other.LeaseUntil != nil && other.LeaseUntil.After(now) && s.deployments[other.DeploymentID].ProjectID == s.deployments[job.DeploymentID].ProjectID {
+				blocked = true
+				break
+			}
+		}
+		if blocked {
 			continue
 		}
 		job.Status = "leased"
@@ -399,6 +430,29 @@ func (s *Store) SetContainerID(_ context.Context, deploymentID, containerID stri
 	return nil
 }
 
+func (s *Store) SetDeploymentEndpoint(_ context.Context, id, host string, port int, image string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.deployments[id]
+	if !ok {
+		return ErrNotFound
+	}
+	d.RuntimeHost, d.RuntimePort = host, port
+	d.ImageRef = &image
+	s.deployments[id] = d
+	return nil
+}
+
+func (s *Store) ListAllProjects(_ context.Context) ([]Project, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	result := make([]Project, 0, len(s.projects))
+	for _, p := range s.projects {
+		result = append(result, p)
+	}
+	return result, nil
+}
+
 func (s *Store) AppendLog(_ context.Context, deploymentID, stream, message string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -406,6 +460,10 @@ func (s *Store) AppendLog(_ context.Context, deploymentID, stream, message strin
 		return ErrNotFound
 	}
 	sequence := int64(len(s.logs[deploymentID]) + 1)
+	if sequence > maxDeploymentLogs {
+		return nil
+	}
+	message = boundedLog(message, sequence)
 	s.logs[deploymentID] = append(s.logs[deploymentID], Log{DeploymentID: deploymentID, SequenceNo: sequence, Stream: stream, Message: message, CreatedAt: time.Now().UTC()})
 	return nil
 }

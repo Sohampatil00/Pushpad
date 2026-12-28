@@ -27,5 +27,12 @@ func (w RedactingWriter) Write(data []byte) (int, error) {
 		}
 		return "[REDACTED]"
 	})
-	return w.Destination.Write([]byte(redacted))
+	n, err := w.Destination.Write([]byte(redacted))
+	if err != nil {
+		return 0, err
+	}
+	if n != len(redacted) {
+		return 0, io.ErrShortWrite
+	}
+	return len(data), nil
 }

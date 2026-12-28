@@ -50,13 +50,13 @@ func (s *Service) RunOnce(ctx context.Context) (int, error) {
 		s.rollbackRequested = make(map[string]bool)
 	}
 	s.mu.Unlock()
-	projects, err := s.Store.ListProjects(ctx, s.OwnerID)
+	projects, err := s.Store.ListAllProjects(ctx)
 	if err != nil {
 		return 0, err
 	}
 	processed := 0
 	for _, project := range projects {
-		deployments, err := s.Store.ListDeployments(ctx, s.OwnerID, project.ID)
+		deployments, err := s.Store.ListDeployments(ctx, project.OwnerID, project.ID)
 		if err != nil {
 			return processed, err
 		}
@@ -65,13 +65,24 @@ func (s *Service) RunOnce(ctx context.Context) (int, error) {
 				continue
 			}
 			sample, err := s.Inspector.Stats(ctx, *deployment.ContainerID)
+			healthy := err == nil
 			if err != nil {
 				_ = s.Store.AppendLog(ctx, deployment.ID, "system", "runtime metrics collection failed")
-				continue
 			}
-			healthy := true
-			if s.Health != nil {
-				if err := s.Health.Check(ctx, s.HealthPort, project.HealthPath, s.HealthTimeout); err != nil {
+			if s.Health != nil && healthy {
+				port := deployment.RuntimePort
+				if port == 0 {
+					port = s.HealthPort
+				}
+				var err error
+				if checker, ok := s.Health.(interface {
+					CheckHost(context.Context, string, int, string, time.Duration) error
+				}); ok && deployment.RuntimeHost != "" {
+					err = checker.CheckHost(ctx, deployment.RuntimeHost, port, project.HealthPath, s.HealthTimeout)
+				} else {
+					err = s.Health.Check(ctx, port, project.HealthPath, s.HealthTimeout)
+				}
+				if err != nil {
 					healthy = false
 					_ = s.Store.AppendLog(ctx, deployment.ID, "system", "health check failed")
 				}
@@ -79,14 +90,14 @@ func (s *Service) RunOnce(ctx context.Context) (int, error) {
 			if err := s.Store.AppendMetric(ctx, deployment.ID, store.Metric{CPUPercent: sample.CPUPercent, MemoryBytes: sample.MemoryBytes, MemoryLimitBytes: sample.MemoryLimitBytes, UptimeSeconds: sample.UptimeSeconds, Healthy: healthy, SampledAt: time.Now().UTC()}); err != nil {
 				return processed, err
 			}
-			s.handleHealthResult(ctx, project.ID, deployment.ID, deployments, healthy)
+			s.handleHealthResult(ctx, project.OwnerID, project.ID, deployment.ID, deployments, healthy)
 			processed++
 		}
 	}
 	return processed, nil
 }
 
-func (s *Service) handleHealthResult(ctx context.Context, projectID, deploymentID string, deployments []store.Deployment, healthy bool) {
+func (s *Service) handleHealthResult(ctx context.Context, ownerID, projectID, deploymentID string, deployments []store.Deployment, healthy bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if healthy {
@@ -115,7 +126,14 @@ func (s *Service) handleHealthResult(ctx context.Context, projectID, deploymentI
 	if target == nil {
 		return
 	}
-	if _, err := s.Store.RequestRollback(ctx, s.OwnerID, target.ID); err != nil {
+	// Do not enqueue rollback while another candidate is already in flight.
+	for _, d := range deployments {
+		switch d.Status {
+		case "queued", "building", "starting", "health_checking", "healthy":
+			return
+		}
+	}
+	if _, err := s.Store.CreateDeployment(ctx, ownerID, projectID, target.CommitSHA, "auto-rollback-"+deploymentID); err != nil {
 		_ = s.Store.AppendLog(ctx, deploymentID, "system", "automatic rollback could not be queued")
 		return
 	}
@@ -153,7 +171,13 @@ func (d *DockerInspector) Stats(ctx context.Context, containerID string) (Sample
 	if err != nil {
 		return Sample{}, err
 	}
-	return Sample{CPUPercent: cpu, MemoryBytes: memory, MemoryLimitBytes: limit}, nil
+	var uptime int64
+	if output, err := d.Exec(ctx, "docker", "inspect", "--format", "{{.State.StartedAt}}", containerID); err == nil {
+		if started, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(output))); err == nil && !started.IsZero() {
+			uptime = int64(time.Since(started).Seconds())
+		}
+	}
+	return Sample{CPUPercent: cpu, MemoryBytes: memory, MemoryLimitBytes: limit, UptimeSeconds: uptime}, nil
 }
 
 func parseMemoryUsage(value string) (int64, int64, error) {

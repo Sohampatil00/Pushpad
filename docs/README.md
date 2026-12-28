@@ -52,7 +52,7 @@ The API handles authentication, project configuration, webhook verification, dep
 - Reverse proxy and subdomain routing.
 - Deployment history, rollback, and cancellation.
 - Basic CPU, memory, uptime, and health monitoring.
-- Audit events and role-aware access control.
+- Deployment-transition audit records and owner-scoped access control.
 
 ## Recommended implementation order
 

@@ -25,3 +25,8 @@ type CleanupRuntime interface {
 	Runtime
 	Cleanup(context.Context, runner.RunOptions, string) error
 }
+
+type EndpointRuntime interface {
+	Runtime
+	Endpoint(context.Context, runner.RunOptions, string) (string, int, error)
+}

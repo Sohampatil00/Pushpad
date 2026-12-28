@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os/exec"
@@ -67,7 +68,7 @@ func (a *Adapter) BuildWithLogs(ctx context.Context, options runner.BuildOptions
 	jobName := "pushpad-build-" + options.DeploymentID
 	manifest, err := GenerateBuildJob(BuildSpec{
 		Namespace: namespace, Name: jobName, RepositoryFullName: options.RepositoryFullName,
-		CommitSHA: options.CommitSHA, ImageRef: options.ImageRef, GitHubSecretName: a.GitHubSecretName,
+		CommitSHA: options.CommitSHA, ImageRef: options.ImageRef, GitHubSecretName: a.GitHubSecretName, RegistrySecretName: a.RegistrySecretName,
 	})
 	if err != nil {
 		return err
@@ -84,7 +85,7 @@ func (a *Adapter) BuildWithLogs(ctx context.Context, options runner.BuildOptions
 			return command.Run()
 		}
 	}
-	if err := stream(ctx, logs, "kubectl", "logs", "job/"+jobName, "-n", namespace, "--follow"); err != nil {
+	if err := stream(ctx, logs, "kubectl", "logs", "job/"+jobName, "-n", namespace, "-c", "kaniko", "--pod-running-timeout=5m", "--follow"); err != nil {
 		return fmt.Errorf("stream build job logs: %w", err)
 	}
 	if _, err := a.Exec(ctx, "kubectl", "wait", "--for=condition=complete", "job/"+jobName, "-n", namespace, "--timeout=15m"); err != nil {
@@ -135,7 +136,14 @@ func (a *Adapter) Cleanup(ctx context.Context, options runner.RunOptions, contai
 	if err := validateName(name, "deployment name"); err != nil {
 		return err
 	}
-	_, err := a.Exec(ctx, "kubectl", "delete", "deployment", name, "-n", namespace, "--ignore-not-found=true")
+	if name != "pushpad-"+options.DeploymentID {
+		return fmt.Errorf("deployment identity mismatch")
+	}
+	_, err := a.Exec(ctx, "kubectl", "delete", "deployment,service", name, "-n", namespace, "--ignore-not-found=true")
+	_, jobErr := a.Exec(ctx, "kubectl", "delete", "job", "pushpad-build-"+options.DeploymentID, "-n", namespace, "--ignore-not-found=true")
+	if err == nil {
+		err = jobErr
+	}
 	return err
 }
 
@@ -146,6 +154,7 @@ type BuildSpec struct {
 	CommitSHA          string
 	ImageRef           string
 	GitHubSecretName   string
+	RegistrySecretName string
 }
 
 func GenerateBuildJob(spec BuildSpec) (string, error) {
@@ -181,18 +190,19 @@ spec:
         app.kubernetes.io/name: pushpad-build
     spec:
       restartPolicy: Never
+      automountServiceAccountToken: false
       securityContext:
-        runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
       volumes:
         - name: workspace
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 2Gi
       initContainers:
         - name: checkout
           image: alpine/git:2.47.2
           command: ["/bin/sh", "-c"]
-          args: ["git clone --no-checkout --depth=1 https://github.com/%s.git /workspace && cd /workspace && git fetch --depth=1 origin %s && git checkout --detach %s"]
+          args: ["git clone --no-checkout --depth=1 https://github.com/%s.git /workspace && cd /workspace && git fetch --depth=1 origin %s && git checkout --detach %s && rm -rf /workspace/.git"]
           volumeMounts:
             - name: workspace
               mountPath: /workspace
@@ -200,6 +210,10 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
       containers:
         - name: kaniko
           image: gcr.io/kaniko-project/executor:v1.23.2
@@ -209,15 +223,25 @@ spec:
               mountPath: /workspace
           securityContext:
             allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+          resources:
+            limits:
+              cpu: "2"
+              memory: 2Gi
 `, spec.Name, spec.Namespace, spec.Name, spec.RepositoryFullName, spec.CommitSHA, spec.CommitSHA, spec.ImageRef)
 	if spec.GitHubSecretName != "" {
 		if err := validateName(spec.GitHubSecretName, "GitHub secret name"); err != nil {
 			return "", err
 		}
-		manifest = strings.Replace(manifest, `git clone --no-checkout`, `git -c http.extraHeader="Authorization: Bearer $GITHUB_TOKEN" clone --no-checkout`, 1)
+		manifest = strings.Replace(manifest, `git clone --no-checkout`, `git -c http.extraHeader=\"Authorization: Bearer $GITHUB_TOKEN\" clone --no-checkout`, 1)
+		manifest = strings.Replace(manifest, `git fetch --depth=1`, `git -c http.extraHeader=\"Authorization: Bearer $GITHUB_TOKEN\" fetch --depth=1`, 1)
 		manifest = strings.Replace(manifest, "          volumeMounts:\n            - name: workspace", "          env:\n            - name: GITHUB_TOKEN\n              valueFrom:\n                secretKeyRef:\n                  name: "+spec.GitHubSecretName+"\n                  key: token\n          volumeMounts:\n            - name: workspace", 1)
+	}
+	if spec.RegistrySecretName != "" {
+		if err := validateName(spec.RegistrySecretName, "registry secret name"); err != nil {
+			return "", err
+		}
+		manifest = strings.Replace(manifest, "      volumes:\n", "      volumes:\n        - name: registry-auth\n          secret:\n            secretName: "+spec.RegistrySecretName+"\n            items:\n              - key: .dockerconfigjson\n                path: config.json\n", 1)
+		manifest = strings.Replace(manifest, "          volumeMounts:\n            - name: workspace\n              mountPath: /workspace\n          securityContext:\n            allowPrivilegeEscalation: false\n          resources:", "          volumeMounts:\n            - name: workspace\n              mountPath: /workspace\n            - name: registry-auth\n              mountPath: /kaniko/.docker\n              readOnly: true\n          securityContext:\n            allowPrivilegeEscalation: false\n          resources:", 1)
 	}
 	return manifest, nil
 }
@@ -249,7 +273,7 @@ func GenerateDeployment(spec DeploymentSpec) (string, error) {
 	if spec.ContainerPort < 1 || spec.ContainerPort > 65535 {
 		return "", fmt.Errorf("invalid container port")
 	}
-	if spec.HealthPath == "" || !strings.HasPrefix(spec.HealthPath, "/") {
+	if spec.HealthPath == "" || !strings.HasPrefix(spec.HealthPath, "/") || strings.ContainsAny(spec.HealthPath, "\n\r\t") {
 		return "", fmt.Errorf("health path must start with /")
 	}
 	manifest := fmt.Sprintf(`apiVersion: apps/v1
@@ -273,6 +297,7 @@ spec:
         io.pushpad/project-id: %s
         io.pushpad/deployment-id: %s
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -292,7 +317,7 @@ spec:
               memory: %s
           readinessProbe:
             httpGet:
-              path: %s
+              path: %q
               port: http
             initialDelaySeconds: 2
             periodSeconds: 5
@@ -376,7 +401,8 @@ func (r *IngressRouter) PromoteDeployment(ctx context.Context, domain, deploymen
 		namespace = "default"
 	}
 	serviceName := "pushpad-" + deploymentID
-	manifest, err := GenerateIngress(IngressSpec{Namespace: namespace, Name: "pushpad-" + deploymentID, Domain: domain, ServiceName: serviceName, ServicePort: 8080, ClassName: r.ClassName})
+	name := fmt.Sprintf("pushpad-%x", sha256.Sum256([]byte(domain)))[:48]
+	manifest, err := GenerateIngress(IngressSpec{Namespace: namespace, Name: name, Domain: domain, ServiceName: serviceName, ServicePort: 8080, ClassName: r.ClassName})
 	if err != nil {
 		return err
 	}

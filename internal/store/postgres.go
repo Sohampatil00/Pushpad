@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/Sohampatil00/Pushpad/internal/deployments"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // PostgresStore implements Repository with PostgreSQL. The SQL driver is
@@ -34,10 +36,32 @@ func (s *PostgresStore) Migrate(ctx context.Context, path string) error {
 	if err != nil {
 		return fmt.Errorf("read migration: %w", err)
 	}
-	if _, err := s.DB.ExecContext(ctx, string(contents)); err != nil {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(721004)`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		return err
+	}
+	version := filepath.Base(path)
+	var applied bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)`, version).Scan(&applied); err != nil {
+		return err
+	}
+	if applied {
+		return tx.Commit()
+	}
+	if _, err := tx.ExecContext(ctx, string(contents)); err != nil {
 		return fmt.Errorf("apply migration: %w", err)
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations(version) VALUES($1)`, version); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresStore) UpsertGitHubUser(ctx context.Context, githubUserID int64, login, avatarURL string) (User, error) {
@@ -80,6 +104,9 @@ func (s *PostgresStore) DeleteSession(ctx context.Context, tokenHash string) err
 }
 
 func (s *PostgresStore) CreateProject(ctx context.Context, ownerID, baseDomain, name string, repositoryID int64, repositoryFullName, branch, healthPath string) (Project, error) {
+	if err := validateProject(name, baseDomain, repositoryFullName, repositoryID, branch, healthPath); err != nil {
+		return Project{}, err
+	}
 	slug := makeSlug(name)
 	if !slugPattern.MatchString(slug) {
 		return Project{}, errors.New("name must produce a valid project slug")
@@ -104,11 +131,22 @@ func (s *PostgresStore) CreateProject(ctx context.Context, ownerID, baseDomain, 
 		return Project{}, fmt.Errorf("create project: %w", err)
 	}
 	project.WebhookSecret = string(storedSecret)
+	project.OwnerID = ownerID
 	return project, nil
 }
 
+const projectColumns = `id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at,owner_id,(SELECT d.id FROM deployments d WHERE d.project_id=projects.id AND d.status='promoted' LIMIT 1)`
+
 func (s *PostgresStore) ListProjects(ctx context.Context, ownerID string) ([]Project, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at FROM projects WHERE owner_id=$1 ORDER BY created_at DESC`, ownerID)
+	return s.listProjects(ctx, `SELECT `+projectColumns+` FROM projects WHERE owner_id=$1 ORDER BY created_at DESC`, ownerID)
+}
+
+func (s *PostgresStore) ListAllProjects(ctx context.Context) ([]Project, error) {
+	return s.listProjects(ctx, `SELECT `+projectColumns+` FROM projects ORDER BY created_at DESC`)
+}
+
+func (s *PostgresStore) listProjects(ctx context.Context, query string, args ...any) ([]Project, error) {
+	rows, err := s.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -125,13 +163,13 @@ func (s *PostgresStore) ListProjects(ctx context.Context, ownerID string) ([]Pro
 }
 
 func (s *PostgresStore) GetProject(ctx context.Context, ownerID, projectID string) (Project, error) {
-	return s.getProject(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at FROM projects WHERE id=$1 AND owner_id=$2`, projectID, ownerID)
+	return s.getProject(ctx, `SELECT `+projectColumns+` FROM projects WHERE id=$1 AND owner_id=$2`, projectID, ownerID)
 }
 func (s *PostgresStore) GetProjectByID(ctx context.Context, projectID string) (Project, error) {
-	return s.getProject(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at FROM projects WHERE id=$1`, projectID)
+	return s.getProject(ctx, `SELECT `+projectColumns+` FROM projects WHERE id=$1`, projectID)
 }
 func (s *PostgresStore) GetProjectBySlug(ctx context.Context, slug string) (Project, error) {
-	return s.getProject(ctx, `SELECT id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at FROM projects WHERE slug=$1`, slug)
+	return s.getProject(ctx, `SELECT `+projectColumns+` FROM projects WHERE slug=$1`, slug)
 }
 
 func (s *PostgresStore) getProject(ctx context.Context, query string, args ...any) (Project, error) {
@@ -144,6 +182,9 @@ func (s *PostgresStore) getProject(ctx context.Context, query string, args ...an
 }
 
 func (s *PostgresStore) CreateDeployment(ctx context.Context, ownerID, projectID, commitSHA, sourceEventID string) (Deployment, error) {
+	if sourceEventID == "" || len(sourceEventID) > 255 {
+		return Deployment{}, errors.New("invalid source event ID")
+	}
 	if !commitPattern.MatchString(commitSHA) {
 		return Deployment{}, errors.New("commit_sha must be a 40-character lowercase SHA")
 	}
@@ -159,6 +200,10 @@ func (s *PostgresStore) CreateDeployment(ctx context.Context, ownerID, projectID
 	var deployment Deployment
 	err = tx.QueryRowContext(ctx, `INSERT INTO deployments (project_id,commit_sha,source_event_id,status) VALUES ($1,$2,$3,'queued') RETURNING id,project_id,commit_sha,source_event_id,status,created_at`, project.ID, commitSHA, sourceEventID).Scan(&deployment.ID, &deployment.ProjectID, &deployment.CommitSHA, &deployment.SourceEventID, &deployment.Status, &deployment.CreatedAt)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return Deployment{}, ErrDuplicateEvent
+		}
 		return Deployment{}, fmt.Errorf("create deployment: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO deployment_jobs (deployment_id,status) VALUES ($1,'queued')`, deployment.ID); err != nil {
@@ -171,15 +216,18 @@ func (s *PostgresStore) CreateDeployment(ctx context.Context, ownerID, projectID
 }
 
 func (s *PostgresStore) GetDeployment(ctx context.Context, ownerID, deploymentID string) (Deployment, error) {
-	return s.getDeployment(ctx, `SELECT d.id,d.project_id,d.commit_sha,d.source_event_id,d.status,d.image_ref,d.container_id,d.failure_code,d.failure_message,d.created_at,d.started_at,d.finished_at FROM deployments d JOIN projects p ON p.id=d.project_id WHERE d.id=$1 AND p.owner_id=$2`, deploymentID, ownerID)
+	return s.getDeployment(ctx, `SELECT d.id,d.project_id,d.commit_sha,d.source_event_id,d.status,d.image_ref,d.container_id,d.failure_code,d.failure_message,d.created_at,d.started_at,d.finished_at,d.runtime_host,d.runtime_port FROM deployments d JOIN projects p ON p.id=d.project_id WHERE d.id=$1 AND p.owner_id=$2`, deploymentID, ownerID)
 }
 
 func (s *PostgresStore) GetDeploymentByID(ctx context.Context, deploymentID string) (Deployment, error) {
-	return s.getDeployment(ctx, `SELECT id,project_id,commit_sha,source_event_id,status,image_ref,container_id,failure_code,failure_message,created_at,started_at,finished_at FROM deployments WHERE id=$1`, deploymentID)
+	return s.getDeployment(ctx, `SELECT id,project_id,commit_sha,source_event_id,status,image_ref,container_id,failure_code,failure_message,created_at,started_at,finished_at,runtime_host,runtime_port FROM deployments WHERE id=$1`, deploymentID)
 }
 
 func (s *PostgresStore) ListDeployments(ctx context.Context, ownerID, projectID string) ([]Deployment, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT d.id,d.project_id,d.commit_sha,d.source_event_id,d.status,d.image_ref,d.container_id,d.failure_code,d.failure_message,d.created_at,d.started_at,d.finished_at FROM deployments d JOIN projects p ON p.id=d.project_id WHERE p.id=$1 AND p.owner_id=$2 ORDER BY d.created_at DESC`, projectID, ownerID)
+	if _, err := s.GetProject(ctx, ownerID, projectID); err != nil {
+		return nil, err
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT d.id,d.project_id,d.commit_sha,d.source_event_id,d.status,d.image_ref,d.container_id,d.failure_code,d.failure_message,d.created_at,d.started_at,d.finished_at,d.runtime_host,d.runtime_port FROM deployments d JOIN projects p ON p.id=d.project_id WHERE p.id=$1 AND p.owner_id=$2 ORDER BY d.created_at DESC`, projectID, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -227,13 +275,15 @@ func (s *PostgresStore) CancelDeployment(ctx context.Context, ownerID, deploymen
 	if _, err := tx.ExecContext(ctx, `UPDATE deployments SET status='cancelled',finished_at=now() WHERE id=$1`, deploymentID); err != nil {
 		return Deployment{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE deployment_jobs SET status='dead',lease_until=NULL,last_error='cancelled' WHERE deployment_id=$1 AND status='queued'`, deploymentID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE deployment_jobs SET status='dead',lease_until=NULL,last_error='cancelled' WHERE deployment_id=$1 AND status IN ('queued','leased')`, deploymentID); err != nil {
 		return Deployment{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Deployment{}, err
 	}
 	deployment.Status = "cancelled"
+	now := time.Now().UTC()
+	deployment.FinishedAt = &now
 	return deployment, nil
 }
 
@@ -253,7 +303,11 @@ func (s *PostgresStore) ClaimNextJob(ctx context.Context, lease time.Duration) (
 	}
 	defer tx.Rollback()
 	var job Job
-	err = tx.QueryRowContext(ctx, `SELECT id,deployment_id,status,attempts,lease_until,last_error,created_at,available_at FROM deployment_jobs WHERE (status='queued' AND available_at <= now()) OR (status='leased' AND lease_until < now()) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`).Scan(&job.ID, &job.DeploymentID, &job.Status, &job.Attempts, &job.LeaseUntil, &job.LastError, &job.CreatedAt, &job.AvailableAt)
+	err = tx.QueryRowContext(ctx, `SELECT j.id,j.deployment_id,j.status,j.attempts,j.lease_until,j.last_error,j.created_at,j.available_at
+	FROM deployment_jobs j JOIN deployments d ON d.id=j.deployment_id JOIN projects p ON p.id=d.project_id
+	WHERE ((j.status='queued' AND j.available_at <= now()) OR (j.status='leased' AND j.lease_until < now()))
+	AND NOT EXISTS (SELECT 1 FROM deployment_jobs other JOIN deployments od ON od.id=other.deployment_id WHERE od.project_id=d.project_id AND other.id<>j.id AND other.status='leased' AND other.lease_until >= now())
+	ORDER BY j.created_at FOR UPDATE OF j,p SKIP LOCKED LIMIT 1`).Scan(&job.ID, &job.DeploymentID, &job.Status, &job.Attempts, &job.LeaseUntil, &job.LastError, &job.CreatedAt, &job.AvailableAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, false
 	}
@@ -288,8 +342,13 @@ func (s *PostgresStore) CompleteJob(ctx context.Context, jobID string, failed bo
 }
 
 func (s *PostgresStore) UpdateDeploymentStatus(ctx context.Context, deploymentID, nextStatus, failureCode, failureMessage string) error {
-	var current string
-	if err := s.DB.QueryRowContext(ctx, `SELECT status FROM deployments WHERE id=$1`, deploymentID).Scan(&current); errors.Is(err, sql.ErrNoRows) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var current, projectID string
+	if err := tx.QueryRowContext(ctx, `SELECT status,project_id FROM deployments WHERE id=$1 FOR UPDATE`, deploymentID).Scan(&current, &projectID); errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	} else if err != nil {
 		return err
@@ -297,7 +356,20 @@ func (s *PostgresStore) UpdateDeploymentStatus(ctx context.Context, deploymentID
 	if _, err := deployments.Transition(deployments.Status(current), deployments.Status(nextStatus)); err != nil {
 		return err
 	}
-	_, err := s.DB.ExecContext(ctx, `UPDATE deployments SET status=$1,started_at=COALESCE(started_at,CASE WHEN $1 <> 'queued' THEN now() ELSE NULL END),finished_at=CASE WHEN $1 IN ('promoted','failed','cancelled','superseded') THEN now() ELSE finished_at END,failure_code=NULLIF($2,''),failure_message=NULLIF($3,'') WHERE id=$4`, nextStatus, failureCode, failureMessage, deploymentID)
+	if nextStatus == "promoted" {
+		if _, err := tx.ExecContext(ctx, `UPDATE deployments SET status='superseded',finished_at=now() WHERE project_id=$1 AND status='promoted' AND id<>$2`, projectID, deploymentID); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE deployments SET status=$1,started_at=COALESCE(started_at,CASE WHEN $1 <> 'queued' THEN now() ELSE NULL END),finished_at=CASE WHEN $1 IN ('promoted','failed','cancelled','superseded') THEN now() ELSE finished_at END,failure_code=NULLIF($2,''),failure_message=NULLIF($3,'') WHERE id=$4`, nextStatus, failureCode, failureMessage, deploymentID)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *PostgresStore) SetDeploymentEndpoint(ctx context.Context, id, host string, port int, image string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE deployments SET runtime_host=$2,runtime_port=$3,image_ref=$4 WHERE id=$1`, id, host, port, image)
 	return err
 }
 
@@ -307,8 +379,25 @@ func (s *PostgresStore) SetContainerID(ctx context.Context, deploymentID, contai
 }
 
 func (s *PostgresStore) AppendLog(ctx context.Context, deploymentID, stream, message string) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO deployment_logs (deployment_id,stream,sequence_no,message) SELECT $1,$2,COALESCE(MAX(sequence_no),0)+1,$3 FROM deployment_logs WHERE deployment_id=$1`, deploymentID, stream, message)
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT id FROM deployments WHERE id=$1 FOR UPDATE`, deploymentID); err != nil {
+		return err
+	}
+	var seq int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sequence_no),0)+1 FROM deployment_logs WHERE deployment_id=$1`, deploymentID).Scan(&seq); err != nil {
+		return err
+	}
+	if seq > maxDeploymentLogs {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO deployment_logs (deployment_id,stream,sequence_no,message) VALUES ($1,$2,$3,$4)`, deploymentID, stream, seq, boundedLog(message, seq)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresStore) Logs(ctx context.Context, deploymentID string) ([]Log, error) {
@@ -338,6 +427,9 @@ func (s *PostgresStore) AppendMetric(ctx context.Context, deploymentID string, m
 }
 
 func (s *PostgresStore) Metrics(ctx context.Context, ownerID, projectID string, limit int) ([]Metric, error) {
+	if _, err := s.GetProject(ctx, ownerID, projectID); err != nil {
+		return nil, err
+	}
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
@@ -377,12 +469,12 @@ type rowScanner interface{ Scan(...any) error }
 
 func scanProject(row rowScanner, project *Project) error {
 	var secret []byte
-	if err := row.Scan(&project.ID, &project.Name, &project.Slug, &project.RepositoryID, &project.RepositoryFullName, &project.Branch, &project.Domain, &project.HealthPath, &secret, &project.CreatedAt); err != nil {
+	if err := row.Scan(&project.ID, &project.Name, &project.Slug, &project.RepositoryID, &project.RepositoryFullName, &project.Branch, &project.Domain, &project.HealthPath, &secret, &project.CreatedAt, &project.OwnerID, &project.ActiveDeploymentID); err != nil {
 		return err
 	}
 	project.WebhookSecret = string(secret)
 	return nil
 }
 func scanDeployment(row rowScanner, deployment *Deployment) error {
-	return row.Scan(&deployment.ID, &deployment.ProjectID, &deployment.CommitSHA, &deployment.SourceEventID, &deployment.Status, &deployment.ImageRef, &deployment.ContainerID, &deployment.FailureCode, &deployment.FailureMessage, &deployment.CreatedAt, &deployment.StartedAt, &deployment.FinishedAt)
+	return row.Scan(&deployment.ID, &deployment.ProjectID, &deployment.CommitSHA, &deployment.SourceEventID, &deployment.Status, &deployment.ImageRef, &deployment.ContainerID, &deployment.FailureCode, &deployment.FailureMessage, &deployment.CreatedAt, &deployment.StartedAt, &deployment.FinishedAt, &deployment.RuntimeHost, &deployment.RuntimePort)
 }

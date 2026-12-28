@@ -2,7 +2,9 @@ package source
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 )
@@ -24,6 +26,13 @@ func NewGit() *Git {
 func NewGitWithToken(token string) *Git {
 	g := NewGit()
 	g.Token = token
+	if token != "" {
+		g.Exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			cmd := exec.CommandContext(ctx, name, args...)
+			cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic "+base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token)))
+			return cmd.CombinedOutput()
+		}
+	}
 	return g
 }
 
@@ -39,20 +48,14 @@ func (g *Git) Checkout(ctx context.Context, repositoryFullName, commitSHA, desti
 	}
 	url := "https://github.com/" + repositoryFullName + ".git"
 	cloneArgs := []string{"clone", "--filter=blob:none", "--no-checkout", "--depth=1"}
-	if g.Token != "" {
-		cloneArgs = append(cloneArgs, "-c", "http.extraHeader=Authorization: Bearer "+g.Token)
-	}
 	cloneArgs = append(cloneArgs, url, destination)
-	if output, err := g.Exec(ctx, "git", cloneArgs...); err != nil {
-		return fmt.Errorf("git clone failed: %w: %s", err, output)
+	if _, err := g.Exec(ctx, "git", cloneArgs...); err != nil {
+		return fmt.Errorf("git clone failed: %w", err)
 	}
 	fetchArgs := []string{"-C", destination}
-	if g.Token != "" {
-		fetchArgs = append(fetchArgs, "-c", "http.extraHeader=Authorization: Bearer "+g.Token)
-	}
 	fetchArgs = append(fetchArgs, "fetch", "--depth=1", "origin", commitSHA)
-	if output, err := g.Exec(ctx, "git", fetchArgs...); err != nil {
-		return fmt.Errorf("git fetch failed: %w: %s", err, output)
+	if _, err := g.Exec(ctx, "git", fetchArgs...); err != nil {
+		return fmt.Errorf("git fetch failed: %w", err)
 	}
 	if output, err := g.Exec(ctx, "git", "-C", destination, "checkout", "--detach", commitSHA); err != nil {
 		return fmt.Errorf("git checkout failed: %w: %s", err, output)

@@ -37,23 +37,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer repository.Close()
-	if err := repository.Migrate(ctx, "migrations/001_initial_schema.sql"); err != nil {
-		logger.Error("database migration failed", "error", err)
-		os.Exit(1)
-	}
-	if err := repository.Migrate(ctx, "migrations/002_backfill_webhook_secrets.sql"); err != nil {
-		logger.Error("database migration failed", "error", err)
-		os.Exit(1)
-	}
-	if err := repository.Migrate(ctx, "migrations/003_runtime_metrics.sql"); err != nil {
-		logger.Error("database migration failed", "error", err)
-		os.Exit(1)
-	}
-	if err := repository.Migrate(ctx, "migrations/004_auth_sessions.sql"); err != nil {
-		logger.Error("database migration failed", "error", err)
-		os.Exit(1)
-	}
-	if err := repository.Migrate(ctx, "migrations/005_job_reliability.sql"); err != nil {
+	if err := store.MigrateAll(ctx, repository, "migrations"); err != nil {
 		logger.Error("database migration failed", "error", err)
 		os.Exit(1)
 	}

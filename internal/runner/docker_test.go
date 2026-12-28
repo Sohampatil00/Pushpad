@@ -53,3 +53,19 @@ func TestStartAppliesResourceLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerEndpointAndNetwork(t *testing.T) {
+	d := &Docker{Exec: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		return []byte("127.0.0.1:32768\n"), nil
+	}}
+	options := RunOptions{ContainerName: "pushpad-test", ContainerPort: 8080}
+	host, port, err := d.Endpoint(context.Background(), options, "abc")
+	if err != nil || host != "127.0.0.1" || port != 32768 {
+		t.Fatalf("endpoint %s:%d %v", host, port, err)
+	}
+	d.Network = "pushpad-apps"
+	host, port, err = d.Endpoint(context.Background(), options, "abc")
+	if err != nil || host != "pushpad-test" || port != 8080 {
+		t.Fatalf("network endpoint %s:%d %v", host, port, err)
+	}
+}

@@ -29,11 +29,15 @@
 
     <section class="grid two-col">
       <article class="card">
-        <div class="card-heading"><h2>New project</h2><span class="badge">MVP</span></div>
+        <div class="card-heading"><h2>New project</h2></div>
         <p class="muted">Choose a repository and branch. Pushpad will register the deployment webhook.</p>
         <div id="login-required" class="empty-state">Sign in with GitHub to load your repositories.</div>
         <form id="project-form" class="hidden">
           <label>Repository<select id="repository" required></select></label>
+          <div id="manual-repo" class="hidden">
+            <label>GitHub repository (owner/name)<input id="repository-name" placeholder="owner/demo-app"></label>
+            <label>Repository ID<input id="repository-id" type="number" min="1" placeholder="123456"></label>
+          </div>
           <label>Project name<input id="project-name" required placeholder="my-app"></label>
           <label>Branch<input id="branch" value="main" required></label>
           <label>Health path<input id="health-path" value="/" required></label>
@@ -48,8 +52,9 @@
     </section>
 
     <section class="card">
-      <div class="card-heading"><h2>Deployment inspector</h2><span id="deployment-status" class="badge">No deployment selected</span></div>
+      <div class="card-heading"><h2>Deployment inspector</h2><span id="deployment-status" class="badge">No deployment selected</span><button id="cancel-deployment" class="button ghost hidden">Cancel queued deployment</button></div>
       <div id="deployment-meta" class="muted">Create or deploy a project to inspect its status and logs.</div>
+      <p id="deployment-metrics" class="muted"></p>
       <pre id="logs" class="logs">Waiting for deployment logs…</pre>
     </section>
   </main>

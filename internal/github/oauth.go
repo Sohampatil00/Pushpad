@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 type User struct {
@@ -40,7 +40,7 @@ type HTTPClient struct {
 }
 
 func NewHTTPClient(clientID, clientSecret, callbackURL string) *HTTPClient {
-	return &HTTPClient{Client: http.DefaultClient, ClientID: clientID, ClientSecret: clientSecret, CallbackURL: callbackURL, APIBaseURL: "https://api.github.com"}
+	return &HTTPClient{Client: &http.Client{Timeout: 20 * time.Second}, ClientID: clientID, ClientSecret: clientSecret, CallbackURL: callbackURL, APIBaseURL: "https://api.github.com"}
 }
 
 func (c *HTTPClient) AuthorizationURL(state string) string {
@@ -86,9 +86,16 @@ func (c *HTTPClient) GetUser(ctx context.Context, token string) (User, error) {
 }
 
 func (c *HTTPClient) ListRepositories(ctx context.Context, token string) ([]Repository, error) {
-	var repositories []Repository
-	if err := c.getJSON(ctx, "/user/repos?sort=updated&per_page=100", token, &repositories); err != nil {
-		return nil, err
+	repositories := make([]Repository, 0)
+	for page := 1; page <= 100; page++ {
+		var batch []Repository
+		if err := c.getJSON(ctx, fmt.Sprintf("/user/repos?sort=updated&per_page=100&page=%d", page), token, &batch); err != nil {
+			return nil, err
+		}
+		repositories = append(repositories, batch...)
+		if len(batch) < 100 {
+			return repositories, nil
+		}
 	}
 	return repositories, nil
 }
@@ -98,19 +105,23 @@ func (c *HTTPClient) CreateWebhook(ctx context.Context, token, repositoryFullNam
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.APIBaseURL+"/repos/"+url.PathEscape(repositoryFullName)+"/hooks", strings.NewReader(string(body)))
+	parts := strings.Split(repositoryFullName, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return fmt.Errorf("invalid GitHub repository")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.APIBaseURL+"/repos/"+url.PathEscape(parts[0])+"/"+url.PathEscape(parts[1])+"/hooks", strings.NewReader(string(body)))
 	if err != nil {
 		return err
 	}
 	setGitHubHeaders(req, token)
+	req.Header.Set("Content-Type", "application/json")
 	response, err := c.Client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusCreated && response.StatusCode != http.StatusUnprocessableEntity {
-		data, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		return fmt.Errorf("GitHub webhook registration returned HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(data)))
+	if response.StatusCode != http.StatusCreated {
+		return fmt.Errorf("GitHub webhook registration returned HTTP %d", response.StatusCode)
 	}
 	return nil
 }

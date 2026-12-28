@@ -38,6 +38,8 @@ type Deployment struct {
 	Status         string     `json:"status"`
 	ImageRef       *string    `json:"image_ref"`
 	ContainerID    *string    `json:"container_id"`
+	RuntimeHost    string     `json:"runtime_host,omitempty"`
+	RuntimePort    int        `json:"runtime_port,omitempty"`
 	FailureCode    *string    `json:"failure_code,omitempty"`
 	FailureMessage *string    `json:"failure_message,omitempty"`
 	CreatedAt      time.Time  `json:"created_at"`

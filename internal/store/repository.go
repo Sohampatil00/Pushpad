@@ -18,6 +18,7 @@ type Repository interface {
 	DeleteSession(context.Context, string) error
 	CreateProject(context.Context, string, string, string, int64, string, string, string) (Project, error)
 	ListProjects(context.Context, string) ([]Project, error)
+	ListAllProjects(context.Context) ([]Project, error)
 	GetProject(context.Context, string, string) (Project, error)
 	GetProjectByID(context.Context, string) (Project, error)
 	GetProjectBySlug(context.Context, string) (Project, error)
@@ -32,6 +33,7 @@ type Repository interface {
 	CompleteJob(context.Context, string, bool, string) error
 	UpdateDeploymentStatus(context.Context, string, string, string, string) error
 	SetContainerID(context.Context, string, string) error
+	SetDeploymentEndpoint(context.Context, string, string, int, string) error
 	AppendLog(context.Context, string, string, string) error
 	Logs(context.Context, string) ([]Log, error)
 	LogWriter(string) io.Writer

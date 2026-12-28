@@ -3,7 +3,11 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,15 +30,19 @@ func (f *fakeCheckout) Checkout(context.Context, string, string, string) error {
 }
 
 type fakeRuntime struct {
-	builds  int
-	starts  int
-	options runner.RunOptions
+	builds   int
+	starts   int
+	options  runner.RunOptions
+	buildErr error
 }
 
 func (f *fakeRuntime) BuildWithLogs(_ context.Context, options runner.BuildOptions, logs io.Writer) error {
 	f.builds++
 	_, err := io.WriteString(logs, "build started\nbuild complete\n")
-	return err
+	if err != nil {
+		return err
+	}
+	return f.buildErr
 }
 
 func (f *fakeRuntime) Start(_ context.Context, options runner.RunOptions) (string, []byte, error) {
@@ -51,6 +59,79 @@ func (f *fakeHealth) Check(context.Context, int, string, time.Duration) error {
 }
 
 var _ platformruntime.Runtime = (*fakeRuntime)(nil)
+
+type fakeRouter struct{ promotions int }
+
+func (r *fakeRouter) Promote(context.Context, string, int) error { r.promotions++; return nil }
+
+func TestSignedPushFailureAndRollback(t *testing.T) {
+	ctx := context.Background()
+	repo := store.New()
+	project, err := repo.CreateProject(ctx, "local-user", "pushpad.local", "webhook-integration", 123, "soham/demo", "main", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := (&httpapi.Server{Store: repo, OwnerID: "local-user", BaseDomain: "pushpad.local"}).Handler()
+	push := func(sha, event string) string {
+		t.Helper()
+		body := `{"ref":"refs/heads/main","after":"` + sha + `","repository":{"id":123}}`
+		mac := hmac.New(sha256.New, []byte(project.WebhookSecret))
+		_, _ = mac.Write([]byte(body))
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/github/"+project.Slug, strings.NewReader(body))
+		req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		req.Header.Set("X-GitHub-Delivery", event)
+		req.Header.Set("X-GitHub-Event", "push")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != http.StatusAccepted {
+			t.Fatalf("webhook: %d %s", response.Code, response.Body)
+		}
+		var result struct {
+			DeploymentID string `json:"deployment_id"`
+		}
+		decodeBody(t, response.Body.Bytes(), &result)
+		return result.DeploymentID
+	}
+	runtime := &fakeRuntime{}
+	routing := &fakeRouter{}
+	service := worker.New(repo, &fakeCheckout{}, runtime, &fakeHealth{})
+	service.Router = routing
+	run := func() {
+		t.Helper()
+		ok, err := service.RunOnce(ctx)
+		if !ok || err != nil {
+			t.Fatalf("worker: %v %v", ok, err)
+		}
+	}
+	first := push(strings.Repeat("a", 40), "push-1")
+	run()
+	if first == "" || push(strings.Repeat("a", 40), "push-1") != "" {
+		t.Fatal("webhook deduplication failed")
+	}
+	runtime.buildErr = errors.New("invalid Dockerfile")
+	bad := push(strings.Repeat("b", 40), "push-2")
+	run()
+	failed, err := repo.GetDeploymentByID(ctx, bad)
+	active, _ := repo.GetProjectByID(ctx, project.ID)
+	if err != nil || failed.Status != "failed" || active.ActiveDeploymentID == nil || *active.ActiveDeploymentID != first || routing.promotions != 1 {
+		t.Fatalf("failed candidate changed route: %+v %+v", failed, active)
+	}
+	runtime.buildErr = nil
+	second := push(strings.Repeat("c", 40), "push-3")
+	run()
+	response := doJSON(t, handler, http.MethodPost, "/api/v1/deployments/"+first+"/rollback", "{}")
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("rollback: %d %s", response.Code, response.Body)
+	}
+	var rollback store.Deployment
+	decodeBody(t, response.Body.Bytes(), &rollback)
+	run()
+	active, _ = repo.GetProjectByID(ctx, project.ID)
+	previous, _ := repo.GetDeploymentByID(ctx, second)
+	if active.ActiveDeploymentID == nil || *active.ActiveDeploymentID != rollback.ID || previous.Status != "superseded" || rollback.CommitSHA != strings.Repeat("a", 40) || routing.promotions != 3 {
+		t.Fatalf("rollback failed: %+v %+v %+v", active, previous, rollback)
+	}
+}
 
 func TestDeploymentLifecycleAcrossHTTPAndWorker(t *testing.T) {
 	ctx := context.Background()

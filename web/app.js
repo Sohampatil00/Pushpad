@@ -1,5 +1,8 @@
 const $ = (selector) => document.querySelector(selector);
 let selectedDeployment = null;
+let localMode = false;
+let eventSource = null;
+let pollTimer = null;
 const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[character]));
 
 function notice(message, kind = 'success') {
@@ -12,7 +15,7 @@ async function request(path, options = {}) {
   const csrf = document.cookie.split('; ').find(value => value.startsWith('pushpad_csrf='))?.split('=')[1];
   const method = (options.method || 'GET').toUpperCase();
   const csrfHeader = csrf && !['GET', 'HEAD', 'OPTIONS'].includes(method) ? { 'X-CSRF-Token': decodeURIComponent(csrf) } : {};
-  const response = await fetch(path, { headers: { 'Content-Type': 'application/json', ...csrfHeader, ...(options.headers || {}) }, ...options });
+  const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', ...csrfHeader, ...(options.headers || {}) } });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error?.message || `Request failed (${response.status})`);
   return data;
@@ -24,10 +27,26 @@ async function loadHealth() {
 }
 
 async function loadRepositories() {
+  if (localMode) {
+    $('#repository').parentElement.classList.add('hidden');
+    $('#repository').required = false;
+    $('#manual-repo').classList.remove('hidden');
+    $('#repository-name').required = true;
+    $('#repository-id').required = true;
+    $('#project-form').classList.remove('hidden');
+    $('#login-required').classList.add('hidden');
+    return;
+  }
   try {
     const data = await request('/api/v1/repositories');
     const select = $('#repository');
-    select.innerHTML = data.repositories.map(repo => `<option value="${repo.id}" data-full-name="${repo.full_name}" data-branch="${repo.default_branch || 'main'}">${repo.full_name}${repo.private ? ' (private)' : ''}</option>`).join('');
+    select.replaceChildren(...data.repositories.map(repo => {
+      const option = new Option(repo.full_name + (repo.private ? ' (private)' : ''), repo.id);
+      option.dataset.fullName = repo.full_name;
+      option.dataset.branch = repo.default_branch || 'main';
+      return option;
+    }));
+    if (!select.options.length) { $('#login-required').textContent = 'No accessible repositories found.'; return; }
     $('#project-form').classList.remove('hidden');
     $('#login-required').classList.add('hidden');
     select.addEventListener('change', () => { $('#project-name').value = select.options[select.selectedIndex].dataset.fullName.split('/').pop().toLowerCase(); $('#branch').value = select.options[select.selectedIndex].dataset.branch; });
@@ -44,7 +63,19 @@ async function loadProjects() {
     document.querySelectorAll('[data-deploy]').forEach(button => button.addEventListener('click', () => deploy(button.dataset.deploy)));
     await Promise.all(data.projects.map(project => loadDeploymentHistory(project.id)));
     document.querySelectorAll('[data-rollback]').forEach(button => button.addEventListener('click', () => rollback(button.dataset.rollback)));
-  } catch (error) { $('#projects').innerHTML = `<div class="empty-state">${error.message}</div>`; }
+    if (!localMode) {
+      data.projects.forEach(project => {
+        const button = document.createElement('button');
+        button.className = 'button ghost';
+        button.textContent = 'Register webhook';
+        button.addEventListener('click', async () => {
+          try { await request(`/api/v1/projects/${project.id}/webhook`,{method:'POST'}); notice('Webhook registered.'); }
+          catch (error) { notice(error.message,'error'); }
+        });
+        $(`#history-${project.id}`).before(button);
+      });
+    }
+  } catch (error) { $('#projects').textContent = error.message; }
 }
 
 async function loadDeploymentHistory(projectID) {
@@ -52,50 +83,101 @@ async function loadDeploymentHistory(projectID) {
   try {
     const data = await request(`/api/v1/projects/${projectID}/deployments`);
     if (!data.deployments.length) { element.textContent = 'No deployments yet.'; return; }
-    element.innerHTML = data.deployments.slice(0, 5).map(deployment => {
+    element.innerHTML = data.deployments.map(deployment => {
       const canRollback = ['promoted', 'superseded', 'rolled_back'].includes(deployment.status);
-      return `<div class="history-row"><span><strong>${escapeHtml(deployment.status)}</strong> · ${escapeHtml(deployment.commit_sha.slice(0, 8))}</span>${canRollback ? `<button class="button ghost" data-rollback="${deployment.id}">Rollback</button>` : ''}</div>`;
+      return `<div class="history-row"><span><strong>${escapeHtml(deployment.status)}</strong> · ${escapeHtml(deployment.commit_sha.slice(0, 8))}</span><button class="button ghost" data-inspect="${deployment.id}">Logs</button>${canRollback ? `<button class="button ghost" data-rollback="${deployment.id}">Rollback</button>` : ''}</div>`;
     }).join('');
+    element.querySelectorAll('[data-inspect]').forEach(button => button.addEventListener('click', () => inspectDeployment(button.dataset.inspect)));
   } catch (error) { element.textContent = error.message; }
 }
 
 async function rollback(deploymentID) {
-  try { const deployment = await request(`/api/v1/deployments/${deploymentID}/rollback`, { method: 'POST' }); selectedDeployment = deployment.id; notice('Rollback queued.'); await loadProjects(); pollDeployment(); }
+  try { const deployment = await request(`/api/v1/deployments/${deploymentID}/rollback`, { method: 'POST' }); notice('Rollback queued.'); await loadProjects(); inspectDeployment(deployment.id); }
   catch (error) { notice(error.message, 'error'); }
 }
 
 async function deploy(projectID) {
   const sha = $(`#sha-${projectID}`).value.trim();
   if (!/^[0-9a-f]{40}$/.test(sha)) { notice('Enter a valid 40-character lowercase commit SHA.', 'error'); return; }
-  try { const deployment = await request(`/api/v1/projects/${projectID}/deployments`, { method: 'POST', body: JSON.stringify({ commit_sha: sha, source_event_id: `dashboard-${Date.now()}` }) }); selectedDeployment = deployment.id; notice('Deployment queued.'); pollDeployment(); }
+  try { const deployment = await request(`/api/v1/projects/${projectID}/deployments`, { method: 'POST', body: JSON.stringify({ commit_sha: sha, source_event_id: `dashboard-${crypto.randomUUID?.() || Date.now()}` }) }); notice('Deployment queued.'); await loadProjects(); inspectDeployment(deployment.id); }
   catch (error) { notice(error.message, 'error'); }
 }
 
-async function pollDeployment() {
-  if (!selectedDeployment) return;
+function inspectDeployment(id) {
+  eventSource?.close();
+  clearTimeout(pollTimer);
+  selectedDeployment = id;
+  $('#logs').textContent = '';
+  $('#deployment-metrics').textContent = '';
+  eventSource = new EventSource(`/api/v1/deployments/${id}/logs/stream`);
+  eventSource.addEventListener('log', event => {
+    if (selectedDeployment !== id) return;
+    const log = JSON.parse(event.data);
+    $('#logs').textContent += `[${log.stream}] ${log.message}\n`;
+    $('#logs').scrollTop = $('#logs').scrollHeight;
+  });
+  eventSource.addEventListener('deployment', () => {
+    if (selectedDeployment !== id) return;
+    eventSource.close();
+    loadProjects();
+  });
+  pollDeployment(id);
+}
+
+async function pollDeployment(id) {
+  if (selectedDeployment !== id) return;
   try {
-    const deployment = await request(`/api/v1/deployments/${selectedDeployment}`);
+    const deployment = await request(`/api/v1/deployments/${id}`);
+    if (selectedDeployment !== id) return;
     $('#deployment-status').textContent = deployment.status;
     $('#deployment-meta').textContent = `${deployment.commit_sha} · ${deployment.created_at}${deployment.failure_message ? ` · ${deployment.failure_message}` : ''}`;
-    const data = await request(`/api/v1/deployments/${selectedDeployment}/logs`);
-    $('#logs').textContent = data.logs.map(log => `[${log.stream}] ${log.message}`).join('\n') || 'No logs yet.';
-    if (!['promoted', 'failed', 'cancelled', 'superseded'].includes(deployment.status)) setTimeout(pollDeployment, 2000);
+    $('#cancel-deployment').classList.toggle('hidden', deployment.status !== 'queued');
+    const terminal = ['promoted', 'failed', 'cancelled', 'superseded', 'rolled_back'].includes(deployment.status);
+    if (terminal) {
+      const data = await request(`/api/v1/deployments/${id}/logs`);
+      const metrics = await request(`/api/v1/projects/${deployment.project_id}/metrics?limit=100`);
+      if (selectedDeployment !== id) return;
+      eventSource?.close();
+      $('#logs').textContent = (data.logs || []).map(log => `[${log.stream}] ${log.message}`).join('\n') || 'No logs yet.';
+      const sample = (metrics.metrics || []).find(m => m.deployment_id === id);
+      $('#deployment-metrics').textContent = sample ? `CPU ${sample.cpu_percent.toFixed(1)}% · Memory ${(sample.memory_bytes / 1048576).toFixed(1)} MiB · Uptime ${sample.uptime_seconds}s · ${sample.healthy ? 'Healthy' : 'Unhealthy'}` : 'No resource samples yet.';
+      if (deployment.status === 'promoted') pollTimer = setTimeout(() => pollDeployment(id), 15000);
+    } else {
+      pollTimer = setTimeout(() => pollDeployment(id), 2000);
+    }
   } catch (error) { notice(error.message, 'error'); }
 }
 
 async function bootstrap() {
   await loadHealth();
+  try {
+    const me = await request('/me');
+    localMode = !!me.local_mode;
+    if (localMode) $('#auth-controls').textContent = 'Local development mode';
+    if (me.authenticated) {
+      const logout = document.createElement('button');
+      logout.className = 'button ghost';
+      logout.textContent = 'Sign out';
+      logout.addEventListener('click', async () => { await request('/auth/logout',{method:'POST'}); location.reload(); });
+      $('#auth-controls').replaceChildren(logout);
+    }
+  } catch (error) { notice(error.message, 'error'); }
   await loadProjects();
   await loadRepositories();
 }
 
 $('#refresh-projects').addEventListener('click', loadProjects);
+$('#cancel-deployment').addEventListener('click', async () => {
+  if (!selectedDeployment) return;
+  try { await request(`/api/v1/deployments/${selectedDeployment}/cancel`, {method:'POST'}); notice('Deployment cancelled.'); await loadProjects(); }
+  catch (error) { notice(error.message,'error'); }
+});
 $('#project-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const select = $('#repository');
   const option = select.options[select.selectedIndex];
-  try { await request('/api/v1/projects', { method: 'POST', body: JSON.stringify({ name: $('#project-name').value, repository_id: Number(select.value), repository_full_name: option.dataset.fullName, branch: $('#branch').value, health_path: $('#health-path').value }) }); notice('Project created and webhook registration requested.'); await loadProjects(); }
-  catch (error) { notice(error.message, 'error'); }
+  try { await request('/api/v1/projects', { method: 'POST', body: JSON.stringify({ name: $('#project-name').value, repository_id: Number(localMode ? $('#repository-id').value : select.value), repository_full_name: localMode ? $('#repository-name').value.trim() : option.dataset.fullName, branch: $('#branch').value, health_path: $('#health-path').value }) }); notice(localMode ? 'Project created. Deploy using a commit SHA.' : 'Project created and webhook registered.'); await loadProjects(); }
+  catch (error) { notice(error.message, 'error'); await loadProjects(); }
 });
 
 bootstrap();

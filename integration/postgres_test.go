@@ -4,8 +4,10 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Sohampatil00/Pushpad/internal/store"
+	"github.com/Sohampatil00/Pushpad/internal/worker"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -55,6 +58,35 @@ func TestPostgresPersistence(t *testing.T) {
 	if loadedProject.ID != project.ID || loadedDeployment.ID != deployment.ID || len(logs) != 1 {
 		t.Fatalf("persistence mismatch: project=%+v deployment=%+v logs=%+v", loadedProject, loadedDeployment, logs)
 	}
+	if loadedProject.OwnerID != project.OwnerID {
+		t.Fatal("project owner was not restored")
+	}
+	if _, err := reopened.CreateDeployment(context.Background(), project.OwnerID, project.ID, deployment.CommitSHA, deployment.SourceEventID); !errors.Is(err, store.ErrDuplicateEvent) {
+		t.Fatalf("duplicate event: %v", err)
+	}
+	service := worker.New(reopened, &fakeCheckout{}, &fakeRuntime{}, &fakeHealth{})
+	if ok, err := service.RunOnce(context.Background()); !ok || err != nil {
+		t.Fatalf("Postgres worker: %v %v", ok, err)
+	}
+	second, err := reopened.CreateDeployment(context.Background(), project.OwnerID, project.ID, strings.Repeat("d", 40), "postgres-integration-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := service.RunOnce(context.Background()); !ok || err != nil {
+		t.Fatalf("Postgres worker: %v %v", ok, err)
+	}
+	active, err := reopened.GetProjectByID(context.Background(), project.ID)
+	if err != nil || active.ActiveDeploymentID == nil || *active.ActiveDeploymentID != second.ID {
+		t.Fatalf("active deployment: %+v %v", active, err)
+	}
+	old, err := reopened.GetDeploymentByID(context.Background(), deployment.ID)
+	if err != nil || old.Status != "superseded" {
+		t.Fatalf("old deployment: %+v %v", old, err)
+	}
+	var auditCount int
+	if err := reopened.DB.QueryRow("SELECT count(*) FROM audit_events WHERE project_id=$1", project.ID).Scan(&auditCount); err != nil || auditCount == 0 {
+		t.Fatalf("audit events: %d %v", auditCount, err)
+	}
 }
 
 func openMigratedPostgres(t *testing.T, databaseURL string) *store.PostgresStore {
@@ -63,12 +95,23 @@ func openMigratedPostgres(t *testing.T, databaseURL string) *store.PostgresStore
 	if err != nil {
 		t.Fatal(err)
 	}
-	for index := 1; index <= 5; index++ {
-		migration := filepath.Join("..", "migrations", fmt.Sprintf("%03d_%s.sql", index, []string{"initial_schema", "backfill_webhook_secrets", "runtime_metrics", "auth_sessions", "job_reliability"}[index-1]))
-		if err := repo.Migrate(context.Background(), migration); err != nil {
-			repo.Close()
-			t.Fatalf("migration %s: %v", migration, err)
+	deadline := time.Now().Add(45 * time.Second)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err = repo.Ping(ctx)
+		cancel()
+		if err == nil {
+			break
 		}
+		if time.Now().After(deadline) {
+			repo.Close()
+			t.Fatalf("PostgreSQL readiness: %v", err)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if err := store.MigrateAll(context.Background(), repo, filepath.Join("..", "migrations")); err != nil {
+		repo.Close()
+		t.Fatal(err)
 	}
 	return repo
 }
@@ -77,9 +120,15 @@ func requireDocker(t *testing.T) string {
 	t.Helper()
 	docker, err := exec.LookPath("docker")
 	if err != nil {
+		if os.Getenv("CI") == "true" {
+			t.Fatal("Docker CLI required in CI")
+		}
 		t.Skip("Docker CLI is not installed; run the tagged integration tests on a Docker-enabled host")
 	}
 	if output, err := exec.Command(docker, "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
+		if os.Getenv("CI") == "true" {
+			t.Fatalf("Docker daemon required in CI: %v", err)
+		}
 		t.Skipf("Docker daemon is unavailable: %v (%s)", err, strings.TrimSpace(string(output)))
 	}
 	return docker

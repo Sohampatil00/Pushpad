@@ -1,5 +1,10 @@
 .git
 .DS_Store
 .local
+.env
+.env.*
+!.env.example
+*.dump
+coverage.out
 node_modules
 *.log

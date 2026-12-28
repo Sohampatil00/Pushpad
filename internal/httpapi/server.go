@@ -44,7 +44,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/me", s.me)
 	mux.HandleFunc("/api/v1/repositories", s.repositories)
 	mux.Handle("/", web.Handler())
-	return requestLogging(rateLimited(csrfProtected(mux)), s.Logger)
+	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Auth != nil && strings.HasPrefix(r.URL.Path, "/api/v1/") && !s.Auth.HasSession(r) {
+			writeError(w, http.StatusUnauthorized, "AUTHENTICATION_REQUIRED", "GitHub login is required")
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+	return requestLogging(rateLimited(csrfProtected(protected)), s.Logger)
 }
 
 func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
@@ -98,6 +105,24 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "name, repository_id, and repository_full_name are required")
 			return
 		}
+		if s.Auth != nil {
+			repos, _, err := s.Auth.Repositories(r.Context(), r)
+			if err != nil {
+				writeError(w, http.StatusBadGateway, "GITHUB_API_FAILED", "could not verify repository access")
+				return
+			}
+			allowed := false
+			for _, repo := range repos {
+				if repo.ID == input.RepositoryID && strings.EqualFold(repo.FullName, input.RepositoryFullName) {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				writeError(w, http.StatusForbidden, "REPOSITORY_FORBIDDEN", "repository is not accessible")
+				return
+			}
+		}
 		project, err := s.Store.CreateProject(r.Context(), ownerID, s.BaseDomain, input.Name, input.RepositoryID, input.RepositoryFullName, input.Branch, input.HealthPath)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
@@ -124,6 +149,24 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := parts[0]
+	if len(parts) == 2 && parts[1] == "webhook" && r.Method == http.MethodPost {
+		project, err := s.Store.GetProject(r.Context(), ownerID, projectID)
+		if err != nil {
+			writeError(w, http.StatusNotFound, "PROJECT_NOT_FOUND", "project was not found")
+			return
+		}
+		if s.Auth == nil {
+			writeError(w, http.StatusNotImplemented, "OAUTH_NOT_CONFIGURED", "GitHub OAuth is not configured")
+			return
+		}
+		callback := strings.TrimRight(s.WebhookBaseURL, "/") + "/" + project.Slug
+		if err := s.Auth.RegisterWebhook(r.Context(), r, project.RepositoryFullName, callback, project.WebhookSecret); err != nil {
+			writeError(w, http.StatusBadGateway, "WEBHOOK_REGISTRATION_FAILED", "could not register GitHub webhook")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"registered": true})
+		return
+	}
 	if len(parts) == 1 && r.Method == http.MethodGet {
 		project, err := s.Store.GetProject(r.Context(), ownerID, projectID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -174,7 +217,12 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if input.SourceEventID == "" {
-			input.SourceEventID = "manual-" + r.Header.Get("X-Request-ID")
+			token, err := auth.RandomToken(16)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "could not generate event ID")
+				return
+			}
+			input.SourceEventID = "manual-" + token
 		}
 		deployment, err := s.Store.CreateDeployment(r.Context(), ownerID, projectID, input.CommitSHA, input.SourceEventID)
 		if errors.Is(err, store.ErrNotFound) {
@@ -349,7 +397,7 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "INVALID_BODY", "could not read webhook body")
 		return
@@ -373,7 +421,11 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "INVALID_WEBHOOK_PAYLOAD", "webhook payload is invalid")
 		return
 	}
-	if github.BranchFromRef(event.Ref) != project.Branch {
+	if event.Repository.ID != project.RepositoryID {
+		writeError(w, http.StatusForbidden, "REPOSITORY_MISMATCH", "webhook repository does not match project")
+		return
+	}
+	if event.Ref != "refs/heads/"+project.Branch || event.After == strings.Repeat("0", 40) {
 		writeJSON(w, http.StatusAccepted, map[string]any{"accepted": false, "reason": "branch ignored"})
 		return
 	}
@@ -403,11 +455,12 @@ func (s *Server) githubStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "OAUTH_NOT_CONFIGURED", "GitHub OAuth is not configured")
 		return
 	}
-	_, authorizationURL, err := s.Auth.Begin()
+	state, authorizationURL, err := s.Auth.Begin()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "OAUTH_START_FAILED", "could not start GitHub OAuth")
 		return
 	}
+	http.SetCookie(w, &http.Cookie{Name: "pushpad_oauth_state", Value: state, Path: "/auth/github/callback", HttpOnly: true, Secure: s.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: 600})
 	http.Redirect(w, r, authorizationURL, http.StatusFound)
 }
 
@@ -420,7 +473,14 @@ func (s *Server) githubCallback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "OAUTH_DENIED", "GitHub OAuth was denied")
 		return
 	}
-	sessionToken, user, err := s.Auth.Complete(r.Context(), r.URL.Query().Get("state"), r.URL.Query().Get("code"))
+	state := r.URL.Query().Get("state")
+	cookie, cookieErr := r.Cookie("pushpad_oauth_state")
+	if cookieErr != nil || state == "" || cookie.Value != state {
+		writeError(w, http.StatusUnauthorized, "OAUTH_STATE_MISMATCH", "OAuth browser state is invalid")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: "pushpad_oauth_state", Path: "/auth/github/callback", MaxAge: -1, HttpOnly: true, Secure: s.SecureCookies})
+	sessionToken, _, err := s.Auth.Complete(r.Context(), state, r.URL.Query().Get("code"))
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "OAUTH_CALLBACK_FAILED", "GitHub OAuth callback failed")
 		return
@@ -428,10 +488,14 @@ func (s *Server) githubCallback(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: auth.SessionCookie, Value: sessionToken, Path: "/", HttpOnly: true, Secure: s.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
 	csrfToken, _ := auth.RandomToken(32)
 	http.SetCookie(w, &http.Cookie{Name: "pushpad_csrf", Value: csrfToken, Path: "/", HttpOnly: false, Secure: s.SecureCookies, SameSite: http.SameSiteLaxMode, MaxAge: 86400})
-	writeJSON(w, http.StatusOK, map[string]any{"id": user.ID, "login": user.Login, "avatar_url": user.AvatarURL})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+		return
+	}
 	if s.Auth != nil {
 		s.Auth.Logout(r)
 	}
@@ -442,7 +506,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	if s.Auth == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
+		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false, "local_mode": true})
 		return
 	}
 	session, ok := s.Auth.SessionFromRequest(r)
@@ -472,7 +536,14 @@ func (s *Server) repositories(w http.ResponseWriter, r *http.Request) {
 
 func decodeJSON(r *http.Request, target any) error {
 	defer r.Body.Close()
-	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(target)
+	data, err := io.ReadAll(io.LimitReader(r.Body, (1<<20)+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > 1<<20 {
+		return fmt.Errorf("request body is too large")
+	}
+	return json.Unmarshal(data, target)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

@@ -10,7 +10,7 @@ check: test vet
 	node --check web/app.js
 
 integration-test:
-	go test -tags=integration ./integration
+	go test -count=1 -tags=integration ./integration -v
 
 compose-up:
 	mkdir -p .local/nginx/conf.d

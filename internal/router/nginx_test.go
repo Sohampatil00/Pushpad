@@ -2,6 +2,9 @@ package router
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -15,6 +18,35 @@ func TestGenerateNginxConfig(t *testing.T) {
 		if !strings.Contains(config, expected) {
 			t.Fatalf("config missing %q: %s", expected, config)
 		}
+	}
+}
+
+func TestFailedPromotionRestoresPreviousRoute(t *testing.T) {
+	dir := t.TempDir()
+	n := NewNginx(dir, "/etc/nginx/nginx.conf")
+	domain := "demo.pushpad.local"
+	n.Exec = func(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+	if err := n.PromoteEndpoint(context.Background(), domain, "old-container", 8080); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, domain+".conf")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Exec = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), "new-container:8080") {
+			t.Fatalf("candidate not installed for validation: %s %v", data, err)
+		}
+		return nil, errors.New("invalid config")
+	}
+	if err := n.PromoteEndpoint(context.Background(), domain, "new-container", 8080); err == nil {
+		t.Fatal("expected validation failure")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("old route not restored: %s %v", after, err)
 	}
 }
 

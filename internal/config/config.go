@@ -33,6 +33,7 @@ type Config struct {
 	NginxMainConfig          string
 	NginxContainerName       string
 	RuntimeHost              string
+	DockerNetwork            string
 	Runtime                  string
 	KubernetesNamespace      string
 	KubernetesRegistry       string
@@ -69,6 +70,7 @@ func Load() (Config, error) {
 		NginxMainConfig:          envOr("NGINX_MAIN_CONFIG", "/etc/nginx/nginx.conf"),
 		NginxContainerName:       envOr("NGINX_CONTAINER_NAME", ""),
 		RuntimeHost:              envOr("RUNTIME_HOST", "127.0.0.1"),
+		DockerNetwork:            envOr("DOCKER_NETWORK", ""),
 		Runtime:                  envOr("RUNTIME", "docker"),
 		KubernetesNamespace:      envOr("KUBERNETES_NAMESPACE", "default"),
 		KubernetesRegistry:       envOr("KUBERNETES_REGISTRY", ""),
@@ -85,6 +87,18 @@ func Load() (Config, error) {
 	}
 	if c.Runtime != "docker" && c.Runtime != "kubernetes" {
 		return Config{}, fmt.Errorf("RUNTIME must be docker or kubernetes")
+	}
+	if c.StorageMode != "memory" && c.StorageMode != "postgres" {
+		return Config{}, fmt.Errorf("STORAGE_MODE must be memory or postgres")
+	}
+	if (c.GitHubClientID != "" || c.GitHubClientSecret != "") && (c.GitHubClientID == "" || c.GitHubClientSecret == "" || len(c.EncryptionKey) < 32 || strings.HasPrefix(c.EncryptionKey, "replace-")) {
+		return Config{}, fmt.Errorf("GitHub OAuth requires both credentials and a random encryption key of at least 32 characters")
+	}
+	if c.Runtime == "kubernetes" && c.KubernetesRegistry == "" {
+		return Config{}, fmt.Errorf("KUBERNETES_REGISTRY is required")
+	}
+	if c.AppEnv == "production" && (c.StorageMode != "postgres" || c.GitHubClientID == "" || c.GitHubClientSecret == "" || len(c.EncryptionKey) < 32 || strings.HasPrefix(c.EncryptionKey, "replace-")) {
+		return Config{}, fmt.Errorf("production requires PostgreSQL, GitHub OAuth and a random encryption key of at least 32 characters")
 	}
 	return c, nil
 }

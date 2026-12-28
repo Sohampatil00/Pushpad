@@ -1,6 +1,6 @@
 # API Contract
 
-Base path: `/api/v1`. JSON is used for request and response bodies. All authenticated endpoints require a session or bearer token.
+Base path: `/api/v1`. JSON is used for request and response bodies. When OAuth is configured, project and deployment endpoints require a browser session. Local development mode uses a fixed local owner.
 
 ## 1. Authentication
 
@@ -11,7 +11,7 @@ Base path: `/api/v1`. JSON is used for request and response bodies. All authenti
 | POST | `/auth/logout` | Revoke local session |
 | GET | `/me` | Return current user |
 
-OAuth callback sessions are HTTP-only cookies in the development implementation. The provider token is held only by the development session service; it must be encrypted and persisted before production use.
+OAuth callbacks set an HTTP-only session cookie and redirect to the dashboard. PostgreSQL stores the session token hash and AES-GCM encrypted GitHub token when OAuth is enabled. Browser mutations use the CSRF cookie/header pair. Local mode is unauthenticated and must remain on loopback.
 
 OAuth `state` is mandatory. Do not accept a callback without a matching, short-lived state value.
 
@@ -23,10 +23,10 @@ OAuth `state` is mandatory. Do not accept a callback without a matching, short-l
 | GET | `/projects` | List owned projects |
 | POST | `/projects` | Create a project |
 | GET | `/projects/{projectId}` | Read project details |
-| PATCH | `/projects/{projectId}` | Update branch, health path, or name |
-| DELETE | `/projects/{projectId}` | Disable project and queue cleanup |
+| POST | `/projects/{projectId}/webhook` | Register or retry the GitHub webhook |
+| GET | `/projects/{projectId}/metrics` | Read recent resource samples |
 
-| GET | `/repositories` | List repositories available through the current GitHub session |
+Project update and deletion are future extensions.
 
 Example create request:
 
@@ -45,11 +45,11 @@ Example create request:
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/projects/{projectId}/deployments` | Deployment history |
-| POST | `/projects/{projectId}/deployments` | Manual deployment of branch head |
+| POST | `/projects/{projectId}/deployments` | Manual deployment of an explicit commit SHA |
 | GET | `/deployments/{deploymentId}` | Deployment status |
 | POST | `/deployments/{deploymentId}/cancel` | Cancel a queued deployment |
-| POST | `/deployments/{deploymentId}/rollback` | Promote this successful deployment |
-| GET | `/deployments/{deploymentId}/logs` | Paginated logs |
+| POST | `/deployments/{deploymentId}/rollback` | Queue a rebuild of this successful commit |
+| GET | `/deployments/{deploymentId}/logs` | Bounded stored logs |
 | GET | `/deployments/{deploymentId}/logs/stream` | Server-sent event stream |
 
 ## 4. Webhooks

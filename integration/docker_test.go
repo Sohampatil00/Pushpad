@@ -5,6 +5,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,12 +30,13 @@ func TestDockerRunner(t *testing.T) {
 	docker := runner.NewDocker()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	imageRef := "pushpad/integration-demo:latest"
-	options := runner.RunOptions{ImageRef: imageRef, ContainerName: "pushpad-integration-demo", ProjectID: "integration", DeploymentID: "integration", HostPort: 49153, ContainerPort: 8080, CPU: "1", Memory: "256m", PIDsLimit: 128, HealthPath: "/"}
-	defer docker.Cleanup(context.Background(), options, "pushpad-integration-demo")
+	id := fmt.Sprintf("integration-%d", time.Now().UnixNano())
+	imageRef := "pushpad/integration-demo:" + id
+	options := runner.RunOptions{ImageRef: imageRef, ContainerName: "pushpad-" + id, ProjectID: "integration", DeploymentID: id, HostPort: 0, ContainerPort: 8080, CPU: "1", Memory: "256m", PIDsLimit: 128, HealthPath: "/"}
+	defer docker.Cleanup(context.Background(), options, options.ContainerName)
 
 	var logs bytes.Buffer
-	if err := docker.BuildWithLogs(ctx, runner.BuildOptions{Workspace: workspace, ImageRef: imageRef, ProjectID: "integration", DeploymentID: "integration"}, &logs); err != nil {
+	if err := docker.BuildWithLogs(ctx, runner.BuildOptions{Workspace: workspace, ImageRef: imageRef, ProjectID: "integration", DeploymentID: id}, &logs); err != nil {
 		t.Fatalf("docker build failed: %v\n%s", err, logs.String())
 	}
 	containerID, output, err := docker.Start(ctx, options)
@@ -44,7 +46,11 @@ func TestDockerRunner(t *testing.T) {
 	if strings.TrimSpace(containerID) == "" {
 		t.Fatal("docker start returned an empty container ID")
 	}
-	if err := (&health.Checker{Interval: 250 * time.Millisecond}).Check(ctx, options.HostPort, options.HealthPath, 30*time.Second); err != nil {
+	host, port, err := docker.Endpoint(ctx, options, containerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&health.Checker{Interval: 250 * time.Millisecond}).CheckHost(ctx, host, port, options.HealthPath, 30*time.Second); err != nil {
 		t.Fatal(err)
 	}
 }

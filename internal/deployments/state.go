@@ -22,7 +22,7 @@ var transitions = map[Status]map[Status]bool{
 	Building:       {Starting: true, Failed: true, Cancelled: true, Queued: true},
 	Starting:       {HealthChecking: true, Failed: true, Cancelled: true, Queued: true},
 	HealthChecking: {Healthy: true, Failed: true, Cancelled: true, Queued: true},
-	Healthy:        {Promoted: true, Failed: true},
+	Healthy:        {Promoted: true, Failed: true, Queued: true},
 	Promoted:       {Superseded: true},
 	Failed:         {}, Cancelled: {}, RolledBack: {}, Superseded: {},
 }

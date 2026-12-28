@@ -45,12 +45,12 @@ The primary user is a student developer or small team that wants a transparent, 
 ### Build and deployment
 
 1. A project can use a repository `Dockerfile`.
-2. A project can optionally use a documented buildpack-style fallback for a small supported set of stacks.
+2. A project requires a Dockerfile for the MVP; buildpack fallback is a future extension.
 3. A verified GitHub push webhook creates a deployment job.
 4. A deployment records the source commit SHA.
 5. Only one active deployment per project is promoted at a time.
 6. Failed deployments do not replace the currently healthy deployment.
-7. A user can cancel a queued or running deployment.
+7. A user can cancel a queued deployment; running-job cancellation is a future extension.
 
 ### Logs and status
 

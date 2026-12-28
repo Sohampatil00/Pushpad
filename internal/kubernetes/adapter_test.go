@@ -14,7 +14,7 @@ func TestGenerateDeploymentAndServiceManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"kind: Deployment", "kind: Service", "runAsNonRoot: true", "io.pushpad/deployment-id: deployment-1", "path: /healthz", "memory: 512Mi"} {
+	for _, expected := range []string{"kind: Deployment", "kind: Service", "runAsNonRoot: true", "io.pushpad/deployment-id: deployment-1", "path: \"/healthz\"", "memory: 512Mi"} {
 		if !strings.Contains(manifest, expected) {
 			t.Fatalf("manifest missing %q: %s", expected, manifest)
 		}
