@@ -8,4 +8,4 @@ Pushpad has two integration-test layers:
 - `go test -tags=integration ./integration -run TestDockerNginxPromotion` builds two versions, promotes both through a disposable Nginx instance, and verifies host-specific routing.
 - `go test -tags=integration ./integration` runs all Docker-backed tests.
 
-The tagged tests require a running Docker daemon. They skip cleanly when Docker is unavailable; they never require AWS credentials or cloud infrastructure.
+The tagged tests fail if Docker is unavailable. On macOS, start Docker Desktop, wait for `docker info` to show a Server section in Terminal, then run `make integration-test`. If a sandbox denies access, use your regular terminal or the CI workflow. No cloud credentials are needed.

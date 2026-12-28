@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -25,7 +24,7 @@ func TestPostgresPersistence(t *testing.T) {
 	docker := requireDocker(t)
 	containerID := runDocker(t, docker, "run", "--rm", "-d", "-e", "POSTGRES_DB=pushpad", "-e", "POSTGRES_USER=pushpad", "-e", "POSTGRES_PASSWORD=pushpad", "-p", "127.0.0.1::5432", "postgres:16-alpine")
 	t.Cleanup(func() { _, _ = exec.Command(docker, "rm", "-f", containerID).CombinedOutput() })
-	port := waitForPostgresPort(t, docker, containerID)
+	port := publishedPort(t, docker, containerID, "5432/tcp")
 	databaseURL := fmt.Sprintf("postgres://pushpad:pushpad@127.0.0.1:%d/pushpad?sslmode=disable", port)
 
 	repo := openMigratedPostgres(t, databaseURL)
@@ -147,34 +146,36 @@ func requireDocker(t *testing.T) string {
 	t.Helper()
 	docker, err := exec.LookPath("docker")
 	if err != nil {
-		if os.Getenv("CI") == "true" {
-			t.Fatal("Docker CLI required in CI")
-		}
-		t.Skip("Docker CLI is not installed; run the tagged integration tests on a Docker-enabled host")
+		t.Fatal("Docker CLI required for the integration suite. Use make test for Docker-free checks.")
 	}
-	if output, err := exec.Command(docker, "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
-		if os.Getenv("CI") == "true" {
-			t.Fatalf("Docker daemon required in CI: %v", err)
-		}
-		t.Skipf("Docker daemon is unavailable: %v (%s)", err, strings.TrimSpace(string(output)))
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if output, err := exec.CommandContext(ctx, docker, "info", "--format", "{{.ServerVersion}}").CombinedOutput(); err != nil {
+		t.Fatalf("Docker is required. Run docker info in a terminal with engine access, then make integration-test. %v (%s)", err, strings.TrimSpace(string(output)))
 	}
 	return docker
 }
 
 func runDocker(t *testing.T, docker string, args ...string) string {
 	t.Helper()
-	output, err := exec.Command(docker, args...).CombinedOutput()
+	// Image pull progress and warnings go to stderr. Only stdout contains the ID.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, docker, args...).Output()
 	if err != nil {
-		t.Fatalf("docker %s: %v (%s)", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
+		if exit, ok := err.(*exec.ExitError); ok {
+			output = exit.Stderr
+		}
+		t.Fatalf("docker %s: %v (%s)", args[0], err, strings.TrimSpace(string(output)))
 	}
 	return strings.TrimSpace(string(output))
 }
 
-func waitForPostgresPort(t *testing.T, docker, containerID string) int {
+func publishedPort(t *testing.T, docker, containerID, target string) int {
 	t.Helper()
 	deadline := time.Now().Add(45 * time.Second)
 	for time.Now().Before(deadline) {
-		output, err := exec.Command(docker, "port", containerID, "5432/tcp").CombinedOutput()
+		output, err := exec.Command(docker, "port", containerID, target).Output()
 		if err == nil {
 			line := strings.TrimSpace(strings.Split(string(output), "\n")[0])
 			_, portText, splitErr := net.SplitHostPort(line)
@@ -187,6 +188,6 @@ func waitForPostgresPort(t *testing.T, docker, containerID string) int {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for PostgreSQL container port")
+	t.Fatalf("timed out waiting for %s port %s", containerID, target)
 	return 0
 }

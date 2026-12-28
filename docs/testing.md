@@ -84,4 +84,4 @@ Run both external suites with:
 make integration-test
 ```
 
-The tagged suites intentionally do not contact AWS. A Docker-unavailable environment skips those tests with an explicit reason; a Docker-enabled CI runner executes them.
+The tagged suite requires a reachable Docker engine. Missing Docker or denied socket access fails the run. Run `docker info` in the same terminal to diagnose access. Use `make test` for Docker-free checks. GitHub Actions runs the same integration target on Linux.

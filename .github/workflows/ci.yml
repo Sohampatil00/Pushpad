@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -51,4 +52,4 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Run Docker-backed integration tests
-        run: go test -count=1 -tags=integration ./integration -v
+        run: make integration-test

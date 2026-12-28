@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,7 +34,7 @@ func TestDockerNginxPromotion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runDocker(t, cli, "run", "--rm", "-d", "--name", proxy, "--network", network,
+	runDocker(t, cli, "run", "--rm", "-d", "--name", proxy, "--network", network, "-p", "127.0.0.1::80",
 		"-v", mainConfig+":/etc/nginx/nginx.conf:ro", "-v", configDir+":/etc/nginx/conf.d:ro", "nginx:1.27-alpine")
 	t.Cleanup(func() { _, _ = exec.Command(cli, "rm", "-f", proxy).CombinedOutput() })
 	docker := runner.NewDocker()
@@ -42,13 +44,32 @@ func TestDockerNginxPromotion(t *testing.T) {
 		return exec.CommandContext(ctx, cli, append([]string{"exec", proxy, name}, args...)...).CombinedOutput()
 	}
 	const domain = "integration.pushpad.local"
+	proxyURL := fmt.Sprintf("http://127.0.0.1:%d/", publishedPort(t, cli, proxy, "80/tcp"))
+	client := &http.Client{Timeout: 3 * time.Second}
 	fetch := func(host, header string) (string, error) {
-		args := []string{"exec", proxy, "wget", "-qO-"}
-		if header != "" {
-			args = append(args, "--header", "Host: "+header)
+		if header == "" {
+			output, err := exec.CommandContext(ctx, cli, "exec", proxy, "wget", "-T", "3", "-qO-", "http://"+host+"/").CombinedOutput()
+			return strings.TrimSpace(string(output)), err
 		}
-		args = append(args, "http://"+host+"/")
-		output, err := exec.CommandContext(ctx, cli, args...).CombinedOutput()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, proxyURL, nil)
+		if err != nil {
+			return "", err
+		}
+		req.Host = header
+		req.Close = true
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		defer resp.Body.Close()
+		want := http.StatusOK
+		if header != domain {
+			want = http.StatusNotFound
+		}
+		if resp.StatusCode != want {
+			return "", fmt.Errorf("Host %s returned %d, want %d", header, resp.StatusCode, want)
+		}
+		output, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return strings.TrimSpace(string(output)), err
 	}
 	waitFor := func(host, header, expected string) {
@@ -97,7 +118,7 @@ func TestDockerNginxPromotion(t *testing.T) {
 		}
 		waitFor("127.0.0.1", domain, version)
 	}
-	if _, err := fetch("127.0.0.1", "wrong.pushpad.local"); err == nil {
-		t.Fatal("unknown hostname unexpectedly served an application")
+	if _, err := fetch("127.0.0.1", "wrong.pushpad.local"); err != nil {
+		t.Fatal(err)
 	}
 }
