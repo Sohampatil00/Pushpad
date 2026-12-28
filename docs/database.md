@@ -2,7 +2,9 @@
 
 PostgreSQL is the source of truth for deployment state. IDs should be UUIDs. Timestamps should be stored in UTC.
 
-The executable schema is under `migrations/` (001–007). The startup migration runner applies each file transactionally with an advisory lock and records its version in `schema_migrations`. Migration 006 adds runtime host/port, repairs historical multiple-promoted records, and creates a partial unique index ensuring one promoted deployment per project. The current active deployment ID is derived from that row. Migration 007 records deployment creation and state transitions in `audit_events`.
+The executable schema is under `migrations/` (001–008). The startup migration runner applies each file transactionally with an advisory lock and records its version in `schema_migrations`. Migration 006 adds runtime host/port, repairs historical multiple-promoted records, and creates a partial unique index ensuring one promoted deployment per project. The current active deployment ID is derived from that row. Migration 007 records deployment creation and state transitions in `audit_events`.
+
+Migration 008 adds encrypted project and deployment environment data, removal state, a guard against late enqueueing and bounded runtime log snapshots.
 
 ## 1. Tables
 

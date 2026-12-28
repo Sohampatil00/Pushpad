@@ -135,7 +135,7 @@ func (s *PostgresStore) CreateProject(ctx context.Context, ownerID, baseDomain, 
 	return project, nil
 }
 
-const projectColumns = `id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at,owner_id,(SELECT d.id FROM deployments d WHERE d.project_id=projects.id AND d.status='promoted' LIMIT 1)`
+const projectColumns = `id,name,slug,repository_id,repository_full_name,branch,domain,health_path,webhook_secret_ciphertext,created_at,owner_id,environment,deleting,(SELECT d.id FROM deployments d WHERE d.project_id=projects.id AND d.status='promoted' LIMIT 1)`
 
 func (s *PostgresStore) ListProjects(ctx context.Context, ownerID string) ([]Project, error) {
 	return s.listProjects(ctx, `SELECT `+projectColumns+` FROM projects WHERE owner_id=$1 ORDER BY created_at DESC`, ownerID)
@@ -216,18 +216,18 @@ func (s *PostgresStore) CreateDeployment(ctx context.Context, ownerID, projectID
 }
 
 func (s *PostgresStore) GetDeployment(ctx context.Context, ownerID, deploymentID string) (Deployment, error) {
-	return s.getDeployment(ctx, `SELECT d.id,d.project_id,d.commit_sha,d.source_event_id,d.status,d.image_ref,d.container_id,d.failure_code,d.failure_message,d.created_at,d.started_at,d.finished_at,d.runtime_host,d.runtime_port FROM deployments d JOIN projects p ON p.id=d.project_id WHERE d.id=$1 AND p.owner_id=$2`, deploymentID, ownerID)
+	return s.getDeployment(ctx, `SELECT d.id,d.project_id,d.commit_sha,d.source_event_id,d.status,d.image_ref,d.container_id,d.failure_code,d.failure_message,d.created_at,d.started_at,d.finished_at,d.runtime_host,d.runtime_port,d.environment FROM deployments d JOIN projects p ON p.id=d.project_id WHERE d.id=$1 AND p.owner_id=$2`, deploymentID, ownerID)
 }
 
 func (s *PostgresStore) GetDeploymentByID(ctx context.Context, deploymentID string) (Deployment, error) {
-	return s.getDeployment(ctx, `SELECT id,project_id,commit_sha,source_event_id,status,image_ref,container_id,failure_code,failure_message,created_at,started_at,finished_at,runtime_host,runtime_port FROM deployments WHERE id=$1`, deploymentID)
+	return s.getDeployment(ctx, `SELECT id,project_id,commit_sha,source_event_id,status,image_ref,container_id,failure_code,failure_message,created_at,started_at,finished_at,runtime_host,runtime_port,environment FROM deployments WHERE id=$1`, deploymentID)
 }
 
 func (s *PostgresStore) ListDeployments(ctx context.Context, ownerID, projectID string) ([]Deployment, error) {
 	if _, err := s.GetProject(ctx, ownerID, projectID); err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT d.id,d.project_id,d.commit_sha,d.source_event_id,d.status,d.image_ref,d.container_id,d.failure_code,d.failure_message,d.created_at,d.started_at,d.finished_at,d.runtime_host,d.runtime_port FROM deployments d JOIN projects p ON p.id=d.project_id WHERE p.id=$1 AND p.owner_id=$2 ORDER BY d.created_at DESC`, projectID, ownerID)
+	rows, err := s.DB.QueryContext(ctx, `SELECT d.id,d.project_id,d.commit_sha,d.source_event_id,d.status,d.image_ref,d.container_id,d.failure_code,d.failure_message,d.created_at,d.started_at,d.finished_at,d.runtime_host,d.runtime_port,d.environment FROM deployments d JOIN projects p ON p.id=d.project_id WHERE p.id=$1 AND p.owner_id=$2 ORDER BY d.created_at DESC`, projectID, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +269,7 @@ func (s *PostgresStore) CancelDeployment(ctx context.Context, ownerID, deploymen
 	if err != nil {
 		return Deployment{}, err
 	}
-	if status != "queued" {
+	if !deployments.CanTransition(deployments.Status(status), deployments.Cancelled) {
 		return Deployment{}, ErrConflict
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE deployments SET status='cancelled',finished_at=now() WHERE id=$1`, deploymentID); err != nil {
@@ -328,7 +328,7 @@ func (s *PostgresStore) ClaimNextJob(ctx context.Context, lease time.Duration) (
 }
 
 func (s *PostgresStore) RetryJob(ctx context.Context, jobID, message string, delay time.Duration) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE deployment_jobs SET status='queued',lease_until=NULL,last_error=NULLIF($2,''),available_at=now()+$3::interval WHERE id=$1`, jobID, message, fmt.Sprintf("%f seconds", delay.Seconds()))
+	_, err := s.DB.ExecContext(ctx, `UPDATE deployment_jobs SET status='queued',lease_until=NULL,last_error=NULLIF($2,''),available_at=now()+$3::interval WHERE id=$1 AND status='leased'`, jobID, message, fmt.Sprintf("%f seconds", delay.Seconds()))
 	return err
 }
 
@@ -368,8 +368,8 @@ func (s *PostgresStore) UpdateDeploymentStatus(ctx context.Context, deploymentID
 	return tx.Commit()
 }
 
-func (s *PostgresStore) SetDeploymentEndpoint(ctx context.Context, id, host string, port int, image string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE deployments SET runtime_host=$2,runtime_port=$3,image_ref=$4 WHERE id=$1`, id, host, port, image)
+func (s *PostgresStore) SetDeploymentEndpoint(ctx context.Context, id, host string, port int, image string, environment []byte) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE deployments SET runtime_host=$2,runtime_port=$3,image_ref=$4,environment=$5 WHERE id=$1`, id, host, port, image, environment)
 	return err
 }
 
@@ -469,12 +469,12 @@ type rowScanner interface{ Scan(...any) error }
 
 func scanProject(row rowScanner, project *Project) error {
 	var secret []byte
-	if err := row.Scan(&project.ID, &project.Name, &project.Slug, &project.RepositoryID, &project.RepositoryFullName, &project.Branch, &project.Domain, &project.HealthPath, &secret, &project.CreatedAt, &project.OwnerID, &project.ActiveDeploymentID); err != nil {
+	if err := row.Scan(&project.ID, &project.Name, &project.Slug, &project.RepositoryID, &project.RepositoryFullName, &project.Branch, &project.Domain, &project.HealthPath, &secret, &project.CreatedAt, &project.OwnerID, &project.Environment, &project.Deleting, &project.ActiveDeploymentID); err != nil {
 		return err
 	}
 	project.WebhookSecret = string(secret)
 	return nil
 }
 func scanDeployment(row rowScanner, deployment *Deployment) error {
-	return row.Scan(&deployment.ID, &deployment.ProjectID, &deployment.CommitSHA, &deployment.SourceEventID, &deployment.Status, &deployment.ImageRef, &deployment.ContainerID, &deployment.FailureCode, &deployment.FailureMessage, &deployment.CreatedAt, &deployment.StartedAt, &deployment.FinishedAt, &deployment.RuntimeHost, &deployment.RuntimePort)
+	return row.Scan(&deployment.ID, &deployment.ProjectID, &deployment.CommitSHA, &deployment.SourceEventID, &deployment.Status, &deployment.ImageRef, &deployment.ContainerID, &deployment.FailureCode, &deployment.FailureMessage, &deployment.CreatedAt, &deployment.StartedAt, &deployment.FinishedAt, &deployment.RuntimeHost, &deployment.RuntimePort, &deployment.Environment)
 }

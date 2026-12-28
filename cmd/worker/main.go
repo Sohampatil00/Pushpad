@@ -50,6 +50,7 @@ func main() {
 	} else {
 		service.Health = &health.Checker{Host: cfg.RuntimeHost}
 		docker := service.Runtime.(*runner.Docker)
+		docker.Builder = os.Getenv("BUILDX_BUILDER")
 		docker.Network, docker.Host = cfg.DockerNetwork, cfg.RuntimeHost
 		tokens := auth.NewWithEncryptionKeys(nil, repository, cfg.EncryptionKey, cfg.PreviousEncryptionKey)
 		service.CheckoutForProject = func(ctx context.Context, project store.Project) (deploy.Source, error) {
@@ -63,6 +64,7 @@ func main() {
 			return source.NewGitWithToken(token), nil
 		}
 	}
+	service.Vault = auth.NewWithEncryptionKeys(nil, repository, cfg.EncryptionKey, cfg.PreviousEncryptionKey)
 	service.MaxAttempts = cfg.MaxDeploymentAttempts
 	service.ExecutionTimeout = time.Duration(cfg.BuildTimeoutSeconds+cfg.HealthTimeoutSeconds) * time.Second
 	service.Lease = service.ExecutionTimeout + 2*time.Minute
@@ -89,7 +91,14 @@ func main() {
 	defer ticker.Stop()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	nextMaintenance := time.Time{}
 	for {
+		if time.Now().After(nextMaintenance) {
+			if err := service.Maintain(ctx); err != nil {
+				logger.Error("maintenance failed", "error", err)
+			}
+			nextMaintenance = time.Now().Add(time.Minute)
+		}
 		if processed, err := service.RunOnce(ctx); err != nil {
 			logger.Error("worker iteration failed", "error", err)
 		} else if processed {

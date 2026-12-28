@@ -100,6 +100,9 @@ func Load() (Config, error) {
 	if c.AppEnv == "production" && (c.StorageMode != "postgres" || c.GitHubClientID == "" || c.GitHubClientSecret == "" || len(c.EncryptionKey) < 32 || strings.HasPrefix(c.EncryptionKey, "replace-")) {
 		return Config{}, fmt.Errorf("production requires PostgreSQL, GitHub OAuth and a random encryption key of at least 32 characters")
 	}
+	if c.EncryptionKey != "" && (len(c.EncryptionKey) < 32 || strings.HasPrefix(c.EncryptionKey, "replace-")) {
+		return Config{}, fmt.Errorf("use a random ENCRYPTION_KEY of at least 32 characters")
+	}
 	return c, nil
 }
 

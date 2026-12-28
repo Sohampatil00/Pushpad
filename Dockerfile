@@ -10,7 +10,7 @@ RUN CGO_ENABLED=0 go build -o /out/api ./cmd/api \
   && CGO_ENABLED=0 go build -o /out/monitor ./cmd/monitor
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates git docker-cli
+RUN apk add --no-cache ca-certificates git docker-cli docker-cli-buildx
 WORKDIR /app
 COPY --from=builder /out/api /app/api
 COPY --from=builder /out/worker /app/worker

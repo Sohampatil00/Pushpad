@@ -3,6 +3,8 @@ package store
 import "time"
 
 type Project struct {
+	Environment        []byte    `json:"-"`
+	Deleting           bool      `json:"deleting,omitempty"`
 	ID                 string    `json:"id"`
 	OwnerID            string    `json:"-"`
 	Name               string    `json:"name"`
@@ -31,6 +33,7 @@ type SessionRecord struct {
 }
 
 type Deployment struct {
+	Environment    []byte     `json:"-"`
 	ID             string     `json:"id"`
 	ProjectID      string     `json:"project_id"`
 	CommitSHA      string     `json:"commit_sha"`

@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"github.com/Sohampatil00/Pushpad/internal/auth"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 )
 
 type Service struct {
+	Vault              *auth.Service
 	Store              store.Repository
 	Checkout           deploy.Source
 	Runtime            platformruntime.Runtime
@@ -109,14 +111,39 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		}
 	}
 	checkout := s.Checkout
-	var runErr error
-	if s.CheckoutForProject != nil {
+	env, runErr := s.Vault.OpenEnvironment(project.ID, project.Environment)
+	reuse := false
+	if _, ok := s.Runtime.(*runner.Docker); ok && strings.HasPrefix(deployment.SourceEventID, "rollback-") && len(deployment.SourceEventID) >= 45 {
+		target, e := s.Store.GetDeployment(ctx, project.OwnerID, deployment.SourceEventID[9:45])
+		if e == nil && target.ProjectID == project.ID && target.CommitSHA == deployment.CommitSHA && (target.Status == "superseded" || target.Status == "promoted") && target.ImageRef != nil && strings.HasPrefix(*target.ImageRef, "sha256:") {
+			imageRef = *target.ImageRef
+			reuse = true
+			runOptions.ImageRef = ""
+		}
+	}
+	if runErr == nil && !reuse && s.CheckoutForProject != nil {
 		checkout, runErr = s.CheckoutForProject(ctx, project)
 	}
 	var result deploy.Result
 	if runErr == nil {
 		runCtx, cancel := context.WithTimeout(ctx, s.ExecutionTimeout)
-		result, runErr = deploy.Execute(runCtx, deploy.Request{
+		go func() {
+			ticker := time.NewTicker(300 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-runCtx.Done():
+					return
+				case <-ticker.C:
+					current, e := s.Store.GetDeploymentByID(runCtx, deployment.ID)
+					if e == nil && current.Status == "cancelled" {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		result, runErr = deploy.Execute(runCtx, deploy.Request{Environment: env, Reuse: reuse,
 			RepositoryFullName: project.RepositoryFullName,
 			CommitSHA:          deployment.CommitSHA,
 			WorkspaceBase:      s.WorkspaceBase,
@@ -141,6 +168,10 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		if cleanup, ok := s.Runtime.(platformruntime.CleanupRuntime); ok {
 			_ = cleanup.Cleanup(ctx, runOptions, result.ContainerID)
 		}
+		if current, e := s.Store.GetDeploymentByID(ctx, deployment.ID); e == nil && current.Status == "cancelled" {
+			_ = s.Store.AppendLog(ctx, deployment.ID, "system", "Deployment cancelled by owner")
+			return true, nil
+		}
 		if s.retryable(runErr) && job.Attempts < s.maxAttempts() {
 			delay := time.Duration(job.Attempts*job.Attempts) * 5 * time.Second
 			_ = s.Store.AppendLog(ctx, deployment.ID, "system", fmt.Sprintf("transient failure; retrying in %s", delay))
@@ -156,7 +187,7 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 	if err := s.Store.SetContainerID(ctx, deployment.ID, result.ContainerID); err != nil {
 		return true, err
 	}
-	if err := s.Store.SetDeploymentEndpoint(ctx, deployment.ID, result.Host, result.Port, imageRef); err != nil {
+	if err := s.Store.SetDeploymentEndpoint(ctx, deployment.ID, result.Host, result.Port, result.Image, project.Environment); err != nil {
 		return true, err
 	}
 	if s.Router != nil {
@@ -200,9 +231,7 @@ func (s *Service) RunOnce(ctx context.Context) (bool, error) {
 		if err == nil && previous.Status == "superseded" && previous.ContainerID != nil {
 			if cleanup, ok := s.Runtime.(platformruntime.CleanupRuntime); ok {
 				old := runner.RunOptions{ProjectID: project.ID, DeploymentID: previous.ID, ContainerName: "pushpad-" + previous.ID}
-				if previous.ImageRef != nil {
-					old.ImageRef = *previous.ImageRef
-				}
+				// Keep successful images for immutable rollback.
 				_ = cleanup.Cleanup(ctx, old, *previous.ContainerID)
 			}
 		}

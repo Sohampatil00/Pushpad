@@ -39,6 +39,7 @@ func validateProject(name, baseDomain, repository string, repositoryID int64, br
 // database-shaped so the PostgreSQL adapter can replace it without changing
 // the HTTP layer. The SQL schema is in migrations/001_initial_schema.sql.
 type Store struct {
+	runtimeLogs map[string]string
 	mu          sync.RWMutex
 	projects    map[string]Project
 	users       map[int64]User
@@ -222,6 +223,9 @@ func (s *Store) CreateDeployment(ctx context.Context, ownerID, projectID, commit
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.projects[projectID].ID == "" || s.projects[projectID].Deleting {
+		return Deployment{}, ErrConflict
+	}
 	eventKey := project.ID + ":" + sourceEventID
 	if _, exists := s.events[eventKey]; exists {
 		return Deployment{}, ErrDuplicateEvent
@@ -289,7 +293,7 @@ func (s *Store) CancelDeployment(_ context.Context, ownerID, deploymentID string
 	if !ok || project.OwnerID != ownerID {
 		return Deployment{}, ErrNotFound
 	}
-	if deployment.Status != "queued" {
+	if !deployments.CanTransition(deployments.Status(deployment.Status), deployments.Cancelled) {
 		return Deployment{}, ErrConflict
 	}
 	if _, err := deployments.Transition(deployments.Status(deployment.Status), deployments.Cancelled); err != nil {
@@ -346,6 +350,9 @@ func (s *Store) RetryJob(_ context.Context, jobID, message string, delay time.Du
 	job, ok := s.jobs[jobID]
 	if !ok {
 		return ErrNotFound
+	}
+	if job.Status == "dead" {
+		return ErrConflict
 	}
 	job.Status = "queued"
 	job.LeaseUntil = nil
@@ -430,7 +437,7 @@ func (s *Store) SetContainerID(_ context.Context, deploymentID, containerID stri
 	return nil
 }
 
-func (s *Store) SetDeploymentEndpoint(_ context.Context, id, host string, port int, image string) error {
+func (s *Store) SetDeploymentEndpoint(_ context.Context, id, host string, port int, image string, environment []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, ok := s.deployments[id]
@@ -439,6 +446,7 @@ func (s *Store) SetDeploymentEndpoint(_ context.Context, id, host string, port i
 	}
 	d.RuntimeHost, d.RuntimePort = host, port
 	d.ImageRef = &image
+	d.Environment = environment
 	s.deployments[id] = d
 	return nil
 }

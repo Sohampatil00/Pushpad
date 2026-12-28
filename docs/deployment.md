@@ -68,7 +68,7 @@ For a private repository, Docker workers use the project's encrypted OAuth token
 
 ## Self-hosted HTTPS
 
-For an operator-controlled server, configure DNS for the dashboard hostname and a wildcard record for the application subdomains. Terminate HTTPS at a separate TLS-capable reverse proxy using certificates you obtain for those names. Forward the dashboard hostname to the loopback API on port 8080, application subdomains to the loopback Nginx listener on port 80, and preserve the original Host header. Configure the public callback and webhook URLs to use HTTPS and set `APP_ENV=production` (secure cookies and mandatory encrypted OAuth configuration). Keep the backend listeners private. Do not place the dashboard under the same subdomain origin as untrusted apps. Automatic certificate management is not included.
+For an operator-controlled server, configure DNS for the dashboard hostname and a wildcard record for the application subdomains. Terminate HTTPS at a separate TLS-capable reverse proxy using certificates you obtain for those names. Forward the dashboard hostname to the loopback API on port 8080, application subdomains to the loopback Nginx listener on port 80, and preserve the original Host header. Configure the public callback and webhook URLs to use HTTPS and set `APP_ENV=production` (secure cookies and mandatory encrypted OAuth configuration). Keep the backend listeners private. Do not place the dashboard under the same subdomain origin as untrusted apps. See [operations](operations.md) for the optional Caddy configuration and daily database backups.
 
 ## Backup and restore
 

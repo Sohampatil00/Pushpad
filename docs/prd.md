@@ -50,7 +50,7 @@ The primary user is a student developer or small team that wants a transparent, 
 4. A deployment records the source commit SHA.
 5. Only one active deployment per project is promoted at a time.
 6. Failed deployments do not replace the currently healthy deployment.
-7. A user can cancel a queued deployment; running-job cancellation is a future extension.
+7. A user can cancel queued and executing deployments before the healthy promotion gate.
 
 ### Logs and status
 

@@ -19,6 +19,8 @@ flowchart TD
   M --> P
 ```
 
+See [operations](docs/operations.md) for settings, runtime secrets, application logs, cancellation, cleanup, backups, key rotation, HTTPS and the local CLI.
+
 ## Run locally
 
 Install Go, Git and Docker Desktop. Open Docker Desktop and wait until its engine is ready.
@@ -43,7 +45,7 @@ The second command requires a running Docker daemon and access to the fixture im
 ## Implementation and limits
 
 - Signed webhooks, repository/branch filtering, duplicate delivery protection, queued jobs and retries.
-- Per-deployment endpoints, health-gated promotion, persisted build logs, rollback by rebuilding a previous successful commit, and queued cancellation.
+- Per-deployment endpoints, health-gated promotion, persisted build logs, Docker image rollback, and cancellation before promotion.
 - OAuth sessions, project authorization, CSRF checks, resource sampling and optional automatic rollback.
 - Optional Kubernetes deployment adapter; the cluster, registry, ingress and credentials are operator-provided.
 

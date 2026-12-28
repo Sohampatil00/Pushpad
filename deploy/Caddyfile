@@ -1,0 +1,15 @@
+{
+    http_port 8081
+}
+
+{$DASHBOARD_DOMAIN} {
+    @private not path /webhooks/github/*
+    basic_auth @private {
+        {$ADMIN_USER} {$ADMIN_HASH}
+    }
+    reverse_proxy 127.0.0.1:8080
+}
+
+{$APPLICATION_DOMAINS} {
+    reverse_proxy 127.0.0.1:80
+}

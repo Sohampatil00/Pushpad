@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/Sohampatil00/Pushpad/internal/auth"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -42,6 +43,7 @@ func main() {
 		service.Inspector = monitor.NewKubernetesInspector(cfg.KubernetesNamespace)
 		service.Health = nil
 	}
+	service.Capture = monitor.LogCollector(repository, auth.NewWithEncryptionKeys(nil, repository, cfg.EncryptionKey, cfg.PreviousEncryptionKey), cfg.Runtime, cfg.KubernetesNamespace)
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	stop := make(chan os.Signal, 1)

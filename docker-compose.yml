@@ -13,6 +13,19 @@ services:
       retries: 10
     volumes: [pushpad-postgres:/var/lib/postgresql/data]
 
+  backup:
+    profiles: [backup]
+    image: postgres:16-alpine
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      PGPASSWORD: pushpad
+    restart: on-failure
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ./.local/backups:/backups
+    command: ["sh", "/backup.sh"]
+
   api:
     build: .
     command: ["/app/api"]

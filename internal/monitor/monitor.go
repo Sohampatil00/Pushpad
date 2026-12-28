@@ -28,6 +28,7 @@ type HealthChecker interface {
 }
 
 type Service struct {
+	Capture             func(context.Context, store.Project, store.Deployment) error
 	Store               store.Repository
 	Inspector           Inspector
 	Health              HealthChecker
@@ -63,6 +64,9 @@ func (s *Service) RunOnce(ctx context.Context) (int, error) {
 		for _, deployment := range deployments {
 			if deployment.Status != "promoted" || deployment.ContainerID == nil {
 				continue
+			}
+			if s.Capture != nil {
+				_ = s.Capture(ctx, project, deployment)
 			}
 			sample, err := s.Inspector.Stats(ctx, *deployment.ContainerID)
 			healthy := err == nil
@@ -115,6 +119,11 @@ func (s *Service) handleHealthResult(ctx context.Context, ownerID, projectID, de
 	if s.failureCounts[deploymentID] < threshold {
 		return
 	}
+	for _, d := range deployments {
+		if d.ID == deploymentID && strings.Contains(d.SourceEventID, "-auto-") {
+			return
+		}
+	}
 	var target *store.Deployment
 	for _, candidate := range deployments {
 		if candidate.ProjectID == projectID && candidate.ID != deploymentID && (candidate.Status == "superseded" || candidate.Status == "rolled_back") {
@@ -133,7 +142,7 @@ func (s *Service) handleHealthResult(ctx context.Context, ownerID, projectID, de
 			return
 		}
 	}
-	if _, err := s.Store.CreateDeployment(ctx, ownerID, projectID, target.CommitSHA, "auto-rollback-"+deploymentID); err != nil {
+	if _, err := s.Store.CreateDeployment(ctx, ownerID, projectID, target.CommitSHA, "rollback-"+target.ID+"-auto-"+deploymentID); err != nil {
 		_ = s.Store.AppendLog(ctx, deploymentID, "system", "automatic rollback could not be queued")
 		return
 	}

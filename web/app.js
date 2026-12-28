@@ -59,8 +59,32 @@ async function loadProjects() {
     const data = await request('/api/v1/projects');
     const container = $('#projects');
     if (!data.projects.length) { container.innerHTML = '<div class="empty-state">No projects yet.</div>'; return; }
-    container.innerHTML = data.projects.map(project => `<div class="project"><div class="project-title"><strong>${escapeHtml(project.name)}</strong><span class="badge">${escapeHtml(project.branch)}</span></div><small>${escapeHtml(project.repository_full_name)} · <a class="muted" href="http://${encodeURIComponent(project.domain)}" target="_blank">${escapeHtml(project.domain)}</a></small><div style="display:flex;gap:.5rem;margin-top:.7rem"><input id="sha-${project.id}" placeholder="40-character commit SHA"><button class="button ghost" data-deploy="${project.id}">Deploy</button></div><div id="history-${project.id}" class="history muted">Loading deployment history…</div></div>`).join('');
+    container.innerHTML = data.projects.map(project => `<div class="project"><div class="project-title"><strong>${escapeHtml(project.name)}</strong><span class="badge">${escapeHtml(project.branch)}</span></div><small>${escapeHtml(project.repository_full_name)} · <a class="muted" href="${location.protocol}//${encodeURIComponent(project.domain)}" target="_blank">${escapeHtml(project.domain)}</a></small><div style="display:flex;gap:.5rem;margin-top:.7rem"><input id="sha-${project.id}" placeholder="40-character commit SHA"><button class="button ghost" data-deploy="${project.id}">Deploy</button></div><div id="history-${project.id}" class="history muted">Loading deployment history…</div></div>`).join('');
     document.querySelectorAll('[data-deploy]').forEach(button => button.addEventListener('click', () => deploy(button.dataset.deploy)));
+    data.projects.forEach(project => {
+      const target = $('#history-'+project.id);
+      if (project.deleting) { target.parentElement.textContent = project.name+' · Removal pending'; return; }
+      const settings = document.createElement('details');
+      settings.innerHTML = '<summary>Project settings</summary><form><label>Display name<input name="name" required></label><label>Branch<input name="branch" required></label><label>Health path<input name="health_path" required></label><label>Replace runtime environment (JSON object, blank keeps existing values, {} clears)<textarea name="environment" autocomplete="off" spellcheck="false"></textarea></label><button class="button primary">Save settings</button><button type="button" class="button ghost">Delete project</button></form>';
+      const form = settings.querySelector('form');
+      for (const key of ['name','branch','health_path']) form.elements[key].value = project[key];
+      form.onsubmit = async event => {
+        event.preventDefault();
+        try {
+          const body = Object.fromEntries(new FormData(form));
+          if (body.environment.trim()) body.environment = JSON.parse(body.environment); else delete body.environment;
+          await request('/api/v1/projects/'+project.id,{method:'PATCH',body:JSON.stringify(body)});
+          notice('Saved. Redeploy to apply runtime changes.'); await loadProjects();
+        } catch(error){notice(error.message,'error');}
+      };
+      form.querySelector('[type=button]').onclick = async () => {
+        if (!confirm('Delete '+project.name+' and its deployments, logs and secrets?')) return;
+        try { await request('/api/v1/projects/'+project.id,{method:'DELETE'}); notice('Removal queued. Refresh after the worker runs.'); await loadProjects(); }
+        catch(error){notice(error.message,'error');}
+      };
+      target.before(settings);
+    });
+    data.projects = data.projects.filter(p => !p.deleting);
     await Promise.all(data.projects.map(project => loadDeploymentHistory(project.id)));
     document.querySelectorAll('[data-rollback]').forEach(button => button.addEventListener('click', () => rollback(button.dataset.rollback)));
     if (!localMode) {
@@ -107,7 +131,7 @@ function inspectDeployment(id) {
   eventSource?.close();
   clearTimeout(pollTimer);
   selectedDeployment = id;
-  $('#logs').textContent = '';
+  $('#logs').textContent = ''; $('#runtime-logs').textContent = 'Waiting for application logs…';
   $('#deployment-metrics').textContent = '';
   eventSource = new EventSource(`/api/v1/deployments/${id}/logs/stream`);
   eventSource.addEventListener('log', event => {
@@ -131,7 +155,7 @@ async function pollDeployment(id) {
     if (selectedDeployment !== id) return;
     $('#deployment-status').textContent = deployment.status;
     $('#deployment-meta').textContent = `${deployment.commit_sha} · ${deployment.created_at}${deployment.failure_message ? ` · ${deployment.failure_message}` : ''}`;
-    $('#cancel-deployment').classList.toggle('hidden', deployment.status !== 'queued');
+    $('#cancel-deployment').classList.toggle('hidden', !['queued','building','starting','health_checking'].includes(deployment.status));
     const terminal = ['promoted', 'failed', 'cancelled', 'superseded', 'rolled_back'].includes(deployment.status);
     if (terminal) {
       const data = await request(`/api/v1/deployments/${id}/logs`);
@@ -139,6 +163,9 @@ async function pollDeployment(id) {
       if (selectedDeployment !== id) return;
       eventSource?.close();
       $('#logs').textContent = (data.logs || []).map(log => `[${log.stream}] ${log.message}`).join('\n') || 'No logs yet.';
+      const snapshot = await request(`/api/v1/deployments/${id}/runtime-logs`);
+      if (selectedDeployment !== id) return;
+      $('#runtime-logs').textContent = snapshot.logs || 'No application logs collected yet.';
       const sample = (metrics.metrics || []).find(m => m.deployment_id === id);
       $('#deployment-metrics').textContent = sample ? `CPU ${sample.cpu_percent.toFixed(1)}% · Memory ${(sample.memory_bytes / 1048576).toFixed(1)} MiB · Uptime ${sample.uptime_seconds}s · ${sample.healthy ? 'Healthy' : 'Unhealthy'}` : 'No resource samples yet.';
       if (deployment.status === 'promoted') pollTimer = setTimeout(() => pollDeployment(id), 15000);

@@ -26,7 +26,7 @@ OAuth `state` is mandatory. Do not accept a callback without a matching, short-l
 | POST | `/projects/{projectId}/webhook` | Register or retry the GitHub webhook |
 | GET | `/projects/{projectId}/metrics` | Read recent resource samples |
 
-Project update and deletion are future extensions.
+PATCH /projects/{projectId} accepts optional name, branch, health_path and environment. The environment object replaces all runtime variables. GET omits secret values. DELETE /projects/{projectId} returns 202 for queued removal or 409 when jobs are active. GET /deployments/{deploymentId}/runtime-logs returns a JSON object with a logs string. See [operations](operations.md).
 
 Example create request:
 
@@ -47,8 +47,8 @@ Example create request:
 | GET | `/projects/{projectId}/deployments` | Deployment history |
 | POST | `/projects/{projectId}/deployments` | Manual deployment of an explicit commit SHA |
 | GET | `/deployments/{deploymentId}` | Deployment status |
-| POST | `/deployments/{deploymentId}/cancel` | Cancel a queued deployment |
-| POST | `/deployments/{deploymentId}/rollback` | Queue a rebuild of this successful commit |
+| POST | `/deployments/{deploymentId}/cancel` | Cancel before the healthy promotion gate |
+| POST | `/deployments/{deploymentId}/rollback` | Queue rollback to this successful deployment |
 | GET | `/deployments/{deploymentId}/logs` | Bounded stored logs |
 | GET | `/deployments/{deploymentId}/logs/stream` | Server-sent event stream |
 

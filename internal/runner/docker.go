@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -17,6 +18,7 @@ type Executor func(context.Context, string, ...string) ([]byte, error)
 type StreamExecutor func(context.Context, io.Writer, string, ...string) error
 
 type Docker struct {
+	Builder string
 	Exec    Executor
 	Stream  StreamExecutor
 	Network string
@@ -33,6 +35,7 @@ type BuildOptions struct {
 }
 
 type RunOptions struct {
+	Environment   map[string]string
 	ImageRef      string
 	ContainerName string
 	ProjectID     string
@@ -76,6 +79,12 @@ func (d *Docker) BuildWithLogs(ctx context.Context, options BuildOptions, logs i
 		return err
 	}
 	args := []string{"build", "--file", options.Workspace + "/Dockerfile", "--tag", options.ImageRef, "--label", "io.pushpad.project_id=" + options.ProjectID, "--label", "io.pushpad.deployment_id=" + options.DeploymentID, options.Workspace}
+	if d.Builder != "" {
+		if err := validateValue(d.Builder, "builder"); err != nil {
+			return err
+		}
+		args = append([]string{"buildx", "build", "--builder", d.Builder, "--load"}, args[1:]...)
+	}
 	if d.Stream != nil {
 		return d.Stream(ctx, logs, "docker", args...)
 	}
@@ -110,6 +119,23 @@ func (d *Docker) Start(ctx context.Context, options RunOptions) (string, []byte,
 			publish = fmt.Sprintf("127.0.0.1::%d", options.ContainerPort)
 		}
 		args = append(args, "--publish", publish)
+	}
+	if len(options.Environment) > 0 {
+		f, e := os.CreateTemp("", "pushpad-env-*")
+		if e != nil {
+			return "", nil, e
+		}
+		defer os.Remove(f.Name())
+		for key, value := range options.Environment {
+			if _, e = fmt.Fprintf(f, "%s=%s\n", key, value); e != nil {
+				f.Close()
+				return "", nil, e
+			}
+		}
+		if e = f.Close(); e != nil {
+			return "", nil, e
+		}
+		args = append(args, "--env-file", f.Name())
 	}
 	args = append(args, "--restart", "unless-stopped", "--env", fmt.Sprintf("PORT=%d", options.ContainerPort), "--cpus", options.CPU, "--memory", options.Memory, "--pids-limit", fmt.Sprint(options.PIDsLimit), "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--log-opt", "max-size=10m", "--log-opt", "max-file=3", "--label", "io.pushpad.project_id="+options.ProjectID, "--label", "io.pushpad.deployment_id="+options.DeploymentID, options.ImageRef)
 	output, err := d.Exec(ctx, "docker", args...)
@@ -150,19 +176,43 @@ func (d *Docker) Cleanup(ctx context.Context, options RunOptions, containerID st
 	if target != "" {
 		// A named resource is not necessarily owned by this deployment.
 		labels, err := d.Exec(ctx, "docker", "inspect", "--format", "{{index .Config.Labels \"io.pushpad.deployment_id\"}}", target)
-		if err == nil && strings.TrimSpace(string(labels)) == options.DeploymentID {
-			_, _ = d.Exec(ctx, "docker", "rm", "-f", target)
+		if err != nil && !strings.Contains(strings.ToLower(string(labels)), "no such") {
+			return err
+		}
+		if err == nil && (options.DeploymentID == "" || strings.TrimSpace(string(labels)) != options.DeploymentID) {
+			return fmt.Errorf("resource ownership mismatch")
+		}
+		if err == nil {
+			if _, err = d.Exec(ctx, "docker", "rm", "-f", target); err != nil {
+				return err
+			}
 		}
 	}
 	if options.ImageRef != "" {
 		labels, err := d.Exec(ctx, "docker", "image", "inspect", "--format", "{{index .Config.Labels \"io.pushpad.deployment_id\"}}", options.ImageRef)
-		if err == nil && strings.TrimSpace(string(labels)) == options.DeploymentID {
-			_, _ = d.Exec(ctx, "docker", "image", "rm", options.ImageRef)
+		if err != nil && !strings.Contains(strings.ToLower(string(labels)), "no such") {
+			return err
+		}
+		if err == nil && (options.DeploymentID == "" || strings.TrimSpace(string(labels)) != options.DeploymentID) {
+			return fmt.Errorf("resource ownership mismatch")
+		}
+		if err == nil {
+			if _, err = d.Exec(ctx, "docker", "image", "rm", options.ImageRef); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
+func (d *Docker) ImageID(ctx context.Context, ref string) (string, error) {
+	out, err := d.Exec(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", ref)
+	id := strings.TrimSpace(string(out))
+	if err != nil || !regexp.MustCompile("^sha256:[a-f0-9]{64}$").MatchString(id) {
+		return "", fmt.Errorf("immutable image unavailable")
+	}
+	return id, nil
+}
 func validateValue(value, field string) error {
 	if value == "" || !safeDockerValue.MatchString(value) {
 		return fmt.Errorf("invalid %s", field)

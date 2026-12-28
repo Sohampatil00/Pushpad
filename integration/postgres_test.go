@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Sohampatil00/Pushpad/internal/auth"
 	"github.com/Sohampatil00/Pushpad/internal/store"
 	"github.com/Sohampatil00/Pushpad/internal/worker"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -82,6 +83,32 @@ func TestPostgresPersistence(t *testing.T) {
 	old, err := reopened.GetDeploymentByID(context.Background(), deployment.ID)
 	if err != nil || old.Status != "superseded" {
 		t.Fatalf("old deployment: %+v %v", old, err)
+	}
+	ctx := context.Background()
+	oldKey, newKey := strings.Repeat("x", 32), strings.Repeat("y", 32)
+	active.Environment, err = auth.NewWithEncryptionKey(nil, reopened, oldKey).SealEnvironment(active.ID, map[string]string{"APP_MODE": "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.SaveSettings(ctx, active); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.NewWithEncryptionKeys(nil, reopened, newKey, oldKey).RotateStoredKeys(ctx, reopened.DB); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := reopened.GetProjectByID(ctx, active.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := auth.NewWithEncryptionKey(nil, reopened, newKey).OpenEnvironment(saved.ID, saved.Environment)
+	if err != nil || env["APP_MODE"] != "test" {
+		t.Fatal("rotation failed", err)
+	}
+	if err := reopened.SaveRuntimeLogs(ctx, second.ID, "running"); err != nil {
+		t.Fatal(err)
+	}
+	if logs, err := reopened.RuntimeLogs(ctx, second.ID); err != nil || logs != "running" {
+		t.Fatal(err)
 	}
 	var auditCount int
 	if err := reopened.DB.QueryRow("SELECT count(*) FROM audit_events WHERE project_id=$1", project.ID).Scan(&auditCount); err != nil || auditCount == 0 {

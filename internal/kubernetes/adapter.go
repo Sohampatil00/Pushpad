@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os/exec"
@@ -117,6 +118,14 @@ func (a *Adapter) Start(ctx context.Context, options runner.RunOptions) (string,
 	if err != nil {
 		return "", nil, err
 	}
+	if len(options.Environment) > 0 {
+		secret := options.ContainerName + "-env"
+		payload, _ := json.Marshal(map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": secret, "namespace": namespace, "labels": map[string]string{"io.pushpad/deployment-id": options.DeploymentID}}, "stringData": options.Environment})
+		if err := a.Apply(ctx, string(payload)); err != nil {
+			return "", nil, fmt.Errorf("apply environment secret failed")
+		}
+		manifest = strings.Replace(manifest, "        - name: app\n", "        - name: app\n          envFrom:\n            - secretRef:\n                name: "+secret+"\n", 1)
+	}
 	if err := a.Apply(ctx, manifest); err != nil {
 		return "", nil, fmt.Errorf("apply application: %w", err)
 	}
@@ -139,12 +148,17 @@ func (a *Adapter) Cleanup(ctx context.Context, options runner.RunOptions, contai
 	if name != "pushpad-"+options.DeploymentID {
 		return fmt.Errorf("deployment identity mismatch")
 	}
-	_, err := a.Exec(ctx, "kubectl", "delete", "deployment,service", name, "-n", namespace, "--ignore-not-found=true")
-	_, jobErr := a.Exec(ctx, "kubectl", "delete", "job", "pushpad-build-"+options.DeploymentID, "-n", namespace, "--ignore-not-found=true")
+	_, err := a.Exec(ctx, "kubectl", "delete", "deployment,service,secret", "-l", "io.pushpad/deployment-id="+options.DeploymentID, "-n", namespace, "--ignore-not-found=true")
+	_, jobErr := a.Exec(ctx, "kubectl", "delete", "job", "-l", "io.pushpad/deployment-id=pushpad-build-"+options.DeploymentID, "-n", namespace, "--ignore-not-found=true")
 	if err == nil {
 		err = jobErr
 	}
+
 	return err
+}
+func (r *IngressRouter) Remove(ctx context.Context, domain string) error {
+	name := fmt.Sprintf("pushpad-%x", sha256.Sum256([]byte(domain)))[:48]
+	return exec.CommandContext(ctx, "kubectl", "delete", "ingress", name, "-n", r.Namespace, "--ignore-not-found=true").Run()
 }
 
 type BuildSpec struct {

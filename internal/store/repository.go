@@ -7,6 +7,10 @@ import (
 )
 
 type Repository interface {
+	RuntimeLogs(context.Context, string) (string, error)
+	SaveRuntimeLogs(context.Context, string, string) error
+	SaveSettings(context.Context, Project) error
+	FinishDelete(context.Context, string) error
 	Close() error
 	Ping(context.Context) error
 	Migrate(context.Context, string) error
@@ -33,7 +37,7 @@ type Repository interface {
 	CompleteJob(context.Context, string, bool, string) error
 	UpdateDeploymentStatus(context.Context, string, string, string, string) error
 	SetContainerID(context.Context, string, string) error
-	SetDeploymentEndpoint(context.Context, string, string, int, string) error
+	SetDeploymentEndpoint(context.Context, string, string, int, string, []byte) error
 	AppendLog(context.Context, string, string, string) error
 	Logs(context.Context, string) ([]Log, error)
 	LogWriter(string) io.Writer

@@ -109,3 +109,19 @@ func (n *Nginx) PromoteEndpoint(ctx context.Context, domain, host string, hostPo
 	}
 	return nil
 }
+func (n *Nginx) Remove(ctx context.Context, domain string) error {
+	if !domainPattern.MatchString(domain) || n.ConfigDir == "" {
+		return fmt.Errorf("invalid domain or directory")
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	err := os.Remove(filepath.Join(n.ConfigDir, domain+".conf"))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if _, err = n.Exec(ctx, "nginx", "-t", "-c", n.MainConfig); err != nil {
+		return err
+	}
+	_, err = n.Exec(ctx, "nginx", "-s", "reload")
+	return err
+}

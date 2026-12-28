@@ -51,7 +51,7 @@ PostgreSQL stores durable control-plane state. Redis is optional in the first im
 queued -> building -> starting -> health_checking -> healthy -> promoted
                   |          |                   |
                   +----------+-------------------+-> failed
-queued -> cancelled
+queued/building/starting/health_checking -> cancelled
 healthy -> rolled_back (when another deployment is promoted)
 ```
 
@@ -96,7 +96,7 @@ Recommended baseline: Go API and worker, PostgreSQL, Docker Engine, Nginx, and a
 | any non-terminal | lease expires | attempts below limit | `queued` | worker |
 | any non-terminal | retry limit reached | error recorded | `failed` | worker |
 
-Terminal states are `promoted`, `superseded`, `failed`, and `cancelled`. A rollback queues a rebuild of a prior successful commit and must pass through health checking before traffic is switched.
+Terminal states are `promoted`, `superseded`, `failed`, and `cancelled`. A rollback uses the retained Docker image ID when available or queues a commit rebuild for legacy records and Kubernetes and must pass through health checking before traffic is switched.
 
 ## 9. Deployment sequence
 

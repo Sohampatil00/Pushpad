@@ -12,16 +12,18 @@ The implementation targets one trusted operator with one worker and PostgreSQL. 
 | Monitoring | Docker metrics, readiness, optional auto rollback; Kubernetes readiness and optional metrics-server | Unit tests; live infrastructure pending |
 | Kubernetes | Build Job, registry and source Secret references, Deployment, Service and Ingress | Manifest/executor tests; real cluster validation pending |
 
+See [operations](operations.md) for current runtime behavior and deployment instructions.
+
 ## Deliberate constraints
 
-- Cancellation is supported for queued deployments only; running-job cancellation is not implemented.
-- Rollback rebuilds the original commit and is not guaranteed to reproduce mutable base images or dependencies. No warm-image latency guarantee.
+- Cancellation stops at the healthy promotion gate.
+- Docker manual rollback uses locally retained image IDs for new deployments. Other runtimes and legacy records rebuild commits.
 - Build execution is bounded by the configured execution deadline; Docker application CPU/memory/PID limits are not equivalent to hard isolation or build disk quotas.
-- Build log storage is capped at 2,000 entries of roughly 8 KiB each. Redaction is best effort; arbitrary secrets and split tokens may escape pattern matching. Application stdout/stderr is available through the runtime CLI; the dashboard streams build/platform logs.
+- Build log storage is capped at 2,000 entries of roughly 8 KiB each. Redaction is best effort; arbitrary secrets and split tokens may escape pattern matching. The dashboard shows recent application log snapshots and streams build logs.
 - Webhook secrets are stored in the database and must be protected by database access controls; OAuth tokens use the configured encryption key. Automatic secret rotation is not implemented. Keep previous encryption keys until credentials are renewed.
-- Promotion restores Nginx configuration on ordinary validation/reload failures. A crash between external route promotion and database commit is not fully atomic; inspect the active record and routing config before retrying. Multiple workers, independent sandbox review, project deletion, automatic artifact retention and automatic TLS are not part of the supported MVP.
+- Promotion restores Nginx configuration on ordinary validation/reload failures. A crash between external route promotion and database commit is not fully atomic; inspect the active record and routing config before retrying. Multi-worker operation, independent sandbox review and automatic successful image retention limits remain outstanding.
 - Deployment auditing records the project owner and transition, not a verified per-action actor in every case. These are operational history records rather than a compliance audit system.
-- PostgreSQL backups and HTTPS are operator-managed. Kubernetes metrics require metrics-server; missing usage samples are not proof of zero resource consumption.
+- Daily development database backups and host Caddy HTTPS are opt-in. Kubernetes metrics require metrics-server; missing usage samples are not proof of zero resource consumption.
 
 ## Required acceptance run
 

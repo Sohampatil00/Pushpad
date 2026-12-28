@@ -24,6 +24,8 @@ type HealthChecker interface {
 }
 
 type Request struct {
+	Environment        map[string]string
+	Reuse              bool
 	RepositoryFullName string
 	CommitSHA          string
 	WorkspaceBase      string
@@ -42,6 +44,7 @@ type Request struct {
 }
 
 type Result struct {
+	Image       string
 	ContainerID string
 	Host        string
 	Port        int
@@ -54,7 +57,7 @@ func Execute(ctx context.Context, request Request, checkout Source, runtime Runt
 	if sourceIndependent, ok := runtime.(platformruntime.SourceIndependentRuntime); ok {
 		requiresCheckout = sourceIndependent.RequiresCheckout()
 	}
-	if requiresCheckout {
+	if requiresCheckout && !request.Reuse {
 		workspace, err := source.NewWorkspace(request.WorkspaceBase)
 		if err != nil {
 			return Result{}, err
@@ -74,20 +77,29 @@ func Execute(ctx context.Context, request Request, checkout Source, runtime Runt
 	if cleanup != nil {
 		defer cleanup()
 	}
-	if err := runtime.BuildWithLogs(ctx, runner.BuildOptions{Workspace: workspacePath, ImageRef: request.ImageRef, ProjectID: request.ProjectID, DeploymentID: request.DeploymentID, RepositoryFullName: request.RepositoryFullName, CommitSHA: request.CommitSHA}, logs); err != nil {
-		return Result{}, fmt.Errorf("build image: %w", err)
+	if !request.Reuse {
+		if err := runtime.BuildWithLogs(ctx, runner.BuildOptions{Workspace: workspacePath, ImageRef: request.ImageRef, ProjectID: request.ProjectID, DeploymentID: request.DeploymentID, RepositoryFullName: request.RepositoryFullName, CommitSHA: request.CommitSHA}, logs); err != nil {
+			return Result{}, fmt.Errorf("build image: %w", err)
+		}
+	}
+	if docker, ok := runtime.(*runner.Docker); ok {
+		id, e := docker.ImageID(ctx, request.ImageRef)
+		if e != nil {
+			return Result{}, e
+		}
+		request.ImageRef = id
 	}
 	if request.Phase != nil {
 		if err := request.Phase("starting"); err != nil {
 			return Result{}, err
 		}
 	}
-	options := runner.RunOptions{ImageRef: request.ImageRef, ContainerName: request.ContainerName, ProjectID: request.ProjectID, DeploymentID: request.DeploymentID, HostPort: request.HostPort, ContainerPort: request.ContainerPort, CPU: request.CPU, Memory: request.Memory, PIDsLimit: request.PIDsLimit, HealthPath: request.HealthPath}
+	options := runner.RunOptions{Environment: request.Environment, ImageRef: request.ImageRef, ContainerName: request.ContainerName, ProjectID: request.ProjectID, DeploymentID: request.DeploymentID, HostPort: request.HostPort, ContainerPort: request.ContainerPort, CPU: request.CPU, Memory: request.Memory, PIDsLimit: request.PIDsLimit, HealthPath: request.HealthPath}
 	containerID, _, err := runtime.Start(ctx, options)
 	if err != nil {
 		return Result{ContainerID: containerID}, fmt.Errorf("start candidate: %w", err)
 	}
-	result := Result{ContainerID: containerID, Port: request.HostPort}
+	result := Result{Image: request.ImageRef, ContainerID: containerID, Port: request.HostPort}
 	if endpoint, ok := runtime.(platformruntime.EndpointRuntime); ok {
 		result.Host, result.Port, err = endpoint.Endpoint(ctx, options, containerID)
 		if err != nil {

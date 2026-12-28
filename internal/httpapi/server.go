@@ -19,6 +19,7 @@ import (
 )
 
 type Server struct {
+	Vault          *auth.Service
 	Store          store.Repository
 	OwnerID        string
 	BaseDomain     string
@@ -149,6 +150,53 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := parts[0]
+	if len(parts) == 1 && (r.Method == "PATCH" || r.Method == "DELETE") {
+		p, err := s.Store.GetProject(r.Context(), ownerID, projectID)
+		if err != nil {
+			writeError(w, 404, "PROJECT_NOT_FOUND", "project not found")
+			return
+		}
+		if r.Method == "DELETE" {
+			p.Deleting = true
+		} else {
+			var in struct {
+				Name        *string
+				Branch      *string
+				Health      *string `json:"health_path"`
+				Environment map[string]string
+			}
+			if decodeJSON(r, &in) != nil {
+				writeError(w, 400, "INVALID_JSON", "invalid settings")
+				return
+			}
+			if in.Name != nil {
+				p.Name = *in.Name
+			}
+			if in.Branch != nil {
+				p.Branch = *in.Branch
+			}
+			if in.Health != nil {
+				p.HealthPath = *in.Health
+			}
+			if in.Environment != nil {
+				p.Environment, err = s.Vault.SealEnvironment(p.ID, in.Environment)
+				if err != nil {
+					writeError(w, 400, "INVALID_ENV", err.Error())
+					return
+				}
+			}
+		}
+		if err = s.Store.SaveSettings(r.Context(), p); err != nil {
+			writeError(w, 409, "CONFLICT", "check settings and finish active jobs before deletion")
+			return
+		}
+		if p.Deleting {
+			writeJSON(w, 202, p)
+		} else {
+			writeJSON(w, 200, p)
+		}
+		return
+	}
 	if len(parts) == 2 && parts[1] == "webhook" && r.Method == http.MethodPost {
 		project, err := s.Store.GetProject(r.Context(), ownerID, projectID)
 		if err != nil {
@@ -267,7 +315,7 @@ func (s *Server) deploymentRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, store.ErrConflict) {
-			writeError(w, http.StatusConflict, "CANCELLATION_NOT_ALLOWED", "only queued deployments can be cancelled")
+			writeError(w, http.StatusConflict, "CANCELLATION_NOT_ALLOWED", "deployment has already reached the promotion gate or finished")
 			return
 		}
 		if err != nil {
@@ -288,6 +336,15 @@ func (s *Server) deploymentRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
+		return
+	}
+	if len(parts) == 2 && parts[1] == "runtime-logs" {
+		logs, e := s.Store.RuntimeLogs(r.Context(), deployment.ID)
+		if e != nil {
+			writeError(w, 500, "LOG_ERROR", "runtime logs unavailable")
+			return
+		}
+		writeJSON(w, 200, map[string]string{"logs": logs})
 		return
 	}
 	if len(parts) == 2 && parts[1] == "logs" {
