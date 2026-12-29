@@ -13,3 +13,11 @@
 {$APPLICATION_DOMAINS} {
     reverse_proxy 127.0.0.1:80
 }
+
+# Operator-controlled aliases. Keep mappings outside the repository.
+(pushpad_alias) {
+    reverse_proxy 127.0.0.1:80 {
+        header_up Host {args[0]}
+    }
+}
+import aliases/*.caddy

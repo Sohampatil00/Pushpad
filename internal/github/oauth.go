@@ -32,11 +32,12 @@ type OAuthClient interface {
 }
 
 type HTTPClient struct {
-	Client       *http.Client
-	ClientID     string
-	ClientSecret string
-	CallbackURL  string
-	APIBaseURL   string
+	PreviewEvents bool
+	Client        *http.Client
+	ClientID      string
+	ClientSecret  string
+	CallbackURL   string
+	APIBaseURL    string
 }
 
 func NewHTTPClient(clientID, clientSecret, callbackURL string) *HTTPClient {
@@ -101,7 +102,11 @@ func (c *HTTPClient) ListRepositories(ctx context.Context, token string) ([]Repo
 }
 
 func (c *HTTPClient) CreateWebhook(ctx context.Context, token, repositoryFullName, callbackURL, secret string) error {
-	body, err := json.Marshal(map[string]any{"name": "web", "active": true, "events": []string{"push"}, "config": map[string]string{"url": callbackURL, "content_type": "json", "secret": secret, "insecure_ssl": "0"}})
+	events := []string{"push"}
+	if c.PreviewEvents {
+		events = append(events, "pull_request")
+	}
+	body, err := json.Marshal(map[string]any{"name": "web", "active": true, "events": events, "config": map[string]string{"url": callbackURL, "content_type": "json", "secret": secret, "insecure_ssl": "0"}})
 	if err != nil {
 		return err
 	}

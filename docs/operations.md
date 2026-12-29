@@ -40,3 +40,35 @@ The optional host Caddyfile uses public DNS names and automatic certificate mana
 ## Verification
 
 Run `go test -race ./...`, `go vet ./...`, `node --check web/app.js`, and `make integration-test`. Check for skipped tests. Verify the live GitHub push flow, browser, TLS, rollback, restore, and Kubernetes separately before relying on them.
+
+## Optional release controls
+
+Use these with trusted repositories and contributors only. Restart the API after changing its environment. With Compose, recreate it to reload the env file.
+
+### Pull request previews
+
+Set `PREVIEW_PROJECTS` to comma-separated parent project UUIDs from the projects API. Enable the Pull requests event alongside Pushes on each existing GitHub hook. While the list is nonempty, new webhook registrations subscribe to both events. Only listed parents process previews.
+
+A signed same-repository PR targeting the configured branch creates a separate project and route for its head commit. The author association must be OWNER, MEMBER or COLLABORATOR. The parent health path is copied at creation. Parent runtime variables are never copied. Builds still use the owner's checkout credentials and the shared worker. Use a dedicated host and keep untrusted users out. Configure DNS and certificates for generated hosts.
+
+Close cancels eligible jobs and requests ordinary worker removal. Redeliver a failed close after promotion completes. Remove previews before deleting a parent, changing its branch or disabling previews. Use the dashboard removal button for orphaned previews. Delivery deduplication lasts for the lifetime of the preview project. Replaying an old open event after deletion can recreate it.
+
+### Read-only sharing
+
+Set `PROJECT_VIEWERS` to comma-separated `project_uuid:user_uuid` pairs. Use the Pushpad user ID returned by `GET /me` after OAuth login. The API refuses this option without OAuth. Viewers can read project metadata, deployment history, logs and metrics. Logs may contain sensitive output. Grants do not extend to other projects or previews. Remove a pair and restart all API processes to revoke access and close streams.
+
+### Docker image scanning
+
+Use `docker compose -f docker-compose.yml -f docker-compose.scan.yml up --build` to include Trivy on the worker and persist its database cache. With a native worker install Trivy on its PATH and set `IMAGE_SCAN=trivy`. The default is `off`. The worker scans the immutable local Docker image before startup, including reused rollback images. Critical findings or a failed scan block startup. Scanner database downloads need outbound connectivity. The execution timeout includes scanning. Kubernetes rejects this setting. The scan cannot protect the build host from a malicious Dockerfile.
+
+### Custom domains
+
+After verifying ownership and configuring DNS, create a file next to the deployed Caddyfile under `aliases/demo.caddy`. Replace both example names.
+
+```caddyfile
+www.example.com {
+    import pushpad_alias demo.apps.example.com
+}
+```
+
+The argument must be the generated project domain served by Nginx. Keep alias configuration operator-only. Validate and reload Caddy with the same environment as the service. Ensure public ACME challenges can reach Caddy on port 443. Remove aliases before project deletion or slug reuse to prevent routing to another project. The local CA test uses disposable certificates.

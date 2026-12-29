@@ -1,6 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 let selectedDeployment = null;
 let localMode = false;
+let sharedProjects = new Set();
 let eventSource = null;
 let pollTimer = null;
 const escapeHtml = (value) => String(value).replace(/[&<>'"]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[character]));
@@ -57,6 +58,7 @@ async function loadRepositories() {
 async function loadProjects() {
   try {
     const data = await request('/api/v1/projects');
+    sharedProjects = new Set(data.projects.filter(p => p.read_only).map(p => p.id));
     const container = $('#projects');
     if (!data.projects.length) { container.innerHTML = '<div class="empty-state">No projects yet.</div>'; return; }
     container.innerHTML = data.projects.map(project => `<div class="project"><div class="project-title"><strong>${escapeHtml(project.name)}</strong><span class="badge">${escapeHtml(project.branch)}</span></div><small>${escapeHtml(project.repository_full_name)} · <a class="muted" href="${location.protocol}//${encodeURIComponent(project.domain)}" target="_blank">${escapeHtml(project.domain)}</a></small><div style="display:flex;gap:.5rem;margin-top:.7rem"><input id="sha-${project.id}" placeholder="40-character commit SHA"><button class="button ghost" data-deploy="${project.id}">Deploy</button></div><div id="history-${project.id}" class="history muted">Loading deployment history…</div></div>`).join('');
@@ -64,6 +66,25 @@ async function loadProjects() {
     data.projects.forEach(project => {
       const target = $('#history-'+project.id);
       if (project.deleting) { target.parentElement.textContent = project.name+' · Removal pending'; return; }
+      if (project.read_only) {
+        target.parentElement.querySelector('[data-deploy]').parentElement.textContent = 'Shared with you · Read only';
+        return;
+      }
+      if (project.branch.startsWith('preview:')) {
+        const label = document.createElement('p');
+        label.textContent = 'Preview for PR #' + project.branch.split(':').pop() + ' · Managed by GitHub';
+        target.parentElement.querySelector('.badge').textContent = 'Preview';
+        const remove = document.createElement('button');
+        remove.className = 'button ghost';
+        remove.textContent = 'Remove preview';
+        remove.onclick = async () => {
+          if (!confirm('Remove this preview and its history?')) return;
+          try { await request('/api/v1/projects/'+project.id,{method:'DELETE'}); await loadProjects(); }
+          catch(error) { notice(error.message,'error'); }
+        };
+        target.before(label, remove);
+        return;
+      }
       const settings = document.createElement('details');
       settings.innerHTML = '<summary>Project settings</summary><form><label>Display name<input name="name" required></label><label>Branch<input name="branch" required></label><label>Health path<input name="health_path" required></label><label>Replace runtime environment (JSON object, blank keeps existing values, {} clears)<textarea name="environment" autocomplete="off" spellcheck="false"></textarea></label><button class="button primary">Save settings</button><button type="button" class="button ghost">Delete project</button></form>';
       const form = settings.querySelector('form');
@@ -89,6 +110,7 @@ async function loadProjects() {
     document.querySelectorAll('[data-rollback]').forEach(button => button.addEventListener('click', () => rollback(button.dataset.rollback)));
     if (!localMode) {
       data.projects.forEach(project => {
+        if (project.read_only || project.branch.startsWith('preview:')) return;
         const button = document.createElement('button');
         button.className = 'button ghost';
         button.textContent = 'Register webhook';
@@ -108,7 +130,7 @@ async function loadDeploymentHistory(projectID) {
     const data = await request(`/api/v1/projects/${projectID}/deployments`);
     if (!data.deployments.length) { element.textContent = 'No deployments yet.'; return; }
     element.innerHTML = data.deployments.map(deployment => {
-      const canRollback = ['promoted', 'superseded', 'rolled_back'].includes(deployment.status);
+      const canRollback = !sharedProjects.has(projectID) && ['promoted', 'superseded', 'rolled_back'].includes(deployment.status);
       return `<div class="history-row"><span><strong>${escapeHtml(deployment.status)}</strong> · ${escapeHtml(deployment.commit_sha.slice(0, 8))}</span><button class="button ghost" data-inspect="${deployment.id}">Logs</button>${canRollback ? `<button class="button ghost" data-rollback="${deployment.id}">Rollback</button>` : ''}</div>`;
     }).join('');
     element.querySelectorAll('[data-inspect]').forEach(button => button.addEventListener('click', () => inspectDeployment(button.dataset.inspect)));
@@ -155,7 +177,7 @@ async function pollDeployment(id) {
     if (selectedDeployment !== id) return;
     $('#deployment-status').textContent = deployment.status;
     $('#deployment-meta').textContent = `${deployment.commit_sha} · ${deployment.created_at}${deployment.failure_message ? ` · ${deployment.failure_message}` : ''}`;
-    $('#cancel-deployment').classList.toggle('hidden', !['queued','building','starting','health_checking'].includes(deployment.status));
+    $('#cancel-deployment').classList.toggle('hidden', sharedProjects.has(deployment.project_id) || !['queued','building','starting','health_checking'].includes(deployment.status));
     const terminal = ['promoted', 'failed', 'cancelled', 'superseded', 'rolled_back'].includes(deployment.status);
     if (terminal) {
       const data = await request(`/api/v1/deployments/${id}/logs`);

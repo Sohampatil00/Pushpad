@@ -1,0 +1,11 @@
+services:
+  worker:
+    build:
+      context: .
+      target: scanned
+    environment:
+      IMAGE_SCAN: trivy
+    volumes:
+      - trivy-cache:/root/.cache/trivy
+volumes:
+  trivy-cache:

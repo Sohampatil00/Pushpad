@@ -4,13 +4,13 @@ The implementation targets one trusted operator with one worker and PostgreSQL. 
 
 | Component | Implementation | Verification |
 |---|---|---|
-| API and persistent store | Project/deployment ownership, migrations, job queue, active deployment invariant, audit of deployment transitions | Go tests; real PostgreSQL tagged test requires Docker |
+| API and persistent store | Project/deployment ownership, migrations, job queue, active deployment invariant, audit of deployment transitions | Go tests; PostgreSQL persistence and dump/restore tests require Docker |
 | Deployment lifecycle | Docker endpoint allocation, health gate, route promotion, retry, queued cancellation, rollback by commit rebuild | Deterministic integration tests; actual Docker test requires daemon |
 | GitHub | Browser-bound OAuth state, encrypted token storage, repository selection, private Docker checkout, signed push deduplication | Test doubles; live OAuth and webhook delivery require operator credentials and reachable URL |
-| Routing | Per-candidate endpoints, Nginx validation and configuration restoration, stable Kubernetes Ingress name | Nginx executor tests; live proxy and DNS remain to be verified |
-| Dashboard | Manual local project creation, GitHub mode, history, SSE build logs, cancellation and resource samples | JavaScript syntax and API tests; browser smoke test pending |
+| Routing | Per-candidate endpoints, Nginx validation and configuration restoration, stable Kubernetes Ingress name | Docker Nginx and Caddy local-CA tests, public DNS pending |
+| Dashboard | Manual local project creation, GitHub mode, history, SSE build logs, cancellation and resource samples | Playwright lifecycle check in CI, live GitHub login pending |
 | Monitoring | Docker metrics, readiness, optional auto rollback; Kubernetes readiness and optional metrics-server | Unit tests; live infrastructure pending |
-| Kubernetes | Build Job, registry and source Secret references, Deployment, Service and Ingress | Manifest/executor tests; real cluster validation pending |
+| Kubernetes | Build Job, registry and source Secret references, Deployment, Service and Ingress | kind server dry-run in CI, live build and rollout pending |
 
 See [operations](operations.md) for current runtime behavior and deployment instructions.
 

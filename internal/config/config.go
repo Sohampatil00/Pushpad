@@ -8,6 +8,7 @@ import (
 )
 
 type Config struct {
+	ImageScan                string
 	AppEnv                   string
 	HTTPAddr                 string
 	DatabaseURL              string
@@ -46,6 +47,7 @@ type Config struct {
 func Load() (Config, error) {
 	c := Config{
 		AppEnv:                   envOr("APP_ENV", "development"),
+		ImageScan:                envOr("IMAGE_SCAN", "off"),
 		HTTPAddr:                 envOr("HTTP_ADDR", "127.0.0.1:8080"),
 		DatabaseURL:              envOr("DATABASE_URL", "postgres://pushpad:pushpad@localhost:5432/pushpad?sslmode=disable"),
 		StorageMode:              envOr("STORAGE_MODE", "memory"),
@@ -84,6 +86,9 @@ func Load() (Config, error) {
 	}
 	if c.BuildTimeoutSeconds <= 0 || c.HealthTimeoutSeconds <= 0 || c.MaxMemoryMB <= 0 || c.MaxDeploymentAttempts <= 0 {
 		return Config{}, fmt.Errorf("timeout and resource values must be positive")
+	}
+	if c.ImageScan != "off" && (c.ImageScan != "trivy" || c.Runtime != "docker") {
+		return Config{}, fmt.Errorf("IMAGE_SCAN requires off or trivy with Docker")
 	}
 	if c.Runtime != "docker" && c.Runtime != "kubernetes" {
 		return Config{}, fmt.Errorf("RUNTIME must be docker or kubernetes")

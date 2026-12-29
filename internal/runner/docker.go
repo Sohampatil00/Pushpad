@@ -18,11 +18,12 @@ type Executor func(context.Context, string, ...string) ([]byte, error)
 type StreamExecutor func(context.Context, io.Writer, string, ...string) error
 
 type Docker struct {
-	Builder string
-	Exec    Executor
-	Stream  StreamExecutor
-	Network string
-	Host    string
+	ScanImages bool
+	Builder    string
+	Exec       Executor
+	Stream     StreamExecutor
+	Network    string
+	Host       string
 }
 
 type BuildOptions struct {
@@ -216,6 +217,19 @@ func (d *Docker) ImageID(ctx context.Context, ref string) (string, error) {
 func validateValue(value, field string) error {
 	if value == "" || !safeDockerValue.MatchString(value) {
 		return fmt.Errorf("invalid %s", field)
+	}
+	return nil
+}
+
+// Scan uses only the local Docker image store. Do not forward scanner output,
+// which may contain repository-controlled strings, into deployment logs.
+func (d *Docker) Scan(ctx context.Context, id string) error {
+	if !regexp.MustCompile("^sha256:[a-f0-9]{64}$").MatchString(id) {
+		return fmt.Errorf("scan requires immutable image")
+	}
+	_, err := d.Exec(ctx, "trivy", "image", "--quiet", "--scanners", "vuln", "--image-src", "docker", "--severity", "CRITICAL", "--exit-code", "1", "--output", os.DevNull, id)
+	if err != nil {
+		return fmt.Errorf("image scan failed")
 	}
 	return nil
 }

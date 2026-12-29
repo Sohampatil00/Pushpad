@@ -87,6 +87,14 @@ func Execute(ctx context.Context, request Request, checkout Source, runtime Runt
 		if e != nil {
 			return Result{}, e
 		}
+		if docker.ScanImages {
+			fmt.Fprintln(logs, "Checking immutable image for critical vulnerabilities")
+			if err := docker.Scan(ctx, id); err != nil {
+				fmt.Fprintln(logs, "Image blocked: critical vulnerabilities found or scanner unavailable")
+				return Result{}, err
+			}
+			fmt.Fprintln(logs, "Image scan passed")
+		}
 		request.ImageRef = id
 	}
 	if request.Phase != nil {

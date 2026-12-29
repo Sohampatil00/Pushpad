@@ -109,6 +109,25 @@ func TestPostgresPersistence(t *testing.T) {
 	if logs, err := reopened.RuntimeLogs(ctx, second.ID); err != nil || logs != "running" {
 		t.Fatal(err)
 	}
+	// Exercise the actual backup script and recover into an empty sibling DB.
+	runDocker(t, docker, "cp", "../deploy/backup.sh", containerID+":/backup.sh")
+	runDocker(t, docker, "exec", containerID, "mkdir", "/backups")
+	runDocker(t, docker, "exec", "-e", "PGHOST=127.0.0.1", "-e", "PGPASSWORD=pushpad", "-e", "BACKUP_ONCE=true", containerID, "sh", "/backup.sh")
+	runDocker(t, docker, "exec", containerID, "createdb", "-U", "pushpad", "restored")
+	runDocker(t, docker, "exec", containerID, "sh", "-ec", "pg_restore --exit-on-error --single-transaction -U pushpad -d restored /backups/*.dump")
+	restored := openMigratedPostgres(t, strings.Replace(databaseURL, "/pushpad?", "/restored?", 1))
+	defer restored.Close()
+	recovered, err := restored.GetProject(ctx, project.OwnerID, project.ID)
+	if err != nil || recovered.ActiveDeploymentID == nil || *recovered.ActiveDeploymentID != second.ID {
+		t.Fatalf("restore active deployment: %v", err)
+	}
+	recoveredEnv, err := auth.NewWithEncryptionKey(nil, restored, newKey).OpenEnvironment(project.ID, recovered.Environment)
+	if err != nil || recoveredEnv["APP_MODE"] != "test" {
+		t.Fatal("restored environment could not be decrypted")
+	}
+	if logs, err := restored.RuntimeLogs(ctx, second.ID); err != nil || logs != "running" {
+		t.Fatal("restored logs mismatch", err)
+	}
 	var auditCount int
 	if err := reopened.DB.QueryRow("SELECT count(*) FROM audit_events WHERE project_id=$1", project.ID).Scan(&auditCount); err != nil || auditCount == 0 {
 		t.Fatalf("audit events: %d %v", auditCount, err)

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,18 +20,23 @@ import (
 )
 
 type Server struct {
-	Vault          *auth.Service
-	Store          store.Repository
-	OwnerID        string
-	BaseDomain     string
-	Logger         *slog.Logger
-	Auth           *auth.Service
-	WebhookBaseURL string
-	SecureCookies  bool
-	startedAt      time.Time
+	Viewers         Viewers
+	PreviewProjects map[string]bool
+	Vault           *auth.Service
+	Store           store.Repository
+	OwnerID         string
+	BaseDomain      string
+	Logger          *slog.Logger
+	Auth            *auth.Service
+	WebhookBaseURL  string
+	SecureCookies   bool
+	startedAt       time.Time
 }
 
 func (s *Server) Handler() http.Handler {
+	if s.startedAt.IsZero() {
+		s.startedAt = time.Now()
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.health)
 	mux.HandleFunc("/readyz", s.ready)
@@ -46,9 +52,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/repositories", s.repositories)
 	mux.Handle("/", web.Handler())
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.Auth != nil && strings.HasPrefix(r.URL.Path, "/api/v1/") && !s.Auth.HasSession(r) {
-			writeError(w, http.StatusUnauthorized, "AUTHENTICATION_REQUIRED", "GitHub login is required")
-			return
+		if s.Auth != nil && strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			session, ok := s.Auth.SessionFromRequest(r)
+			if !ok {
+				writeError(w, http.StatusUnauthorized, "AUTHENTICATION_REQUIRED", "GitHub login is required")
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), principalKey{}, session.UserID))
 		}
 		mux.ServeHTTP(w, r)
 	})
@@ -89,6 +99,13 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 			return
 		}
+		for id := range s.Viewers[ownerID] {
+			p, e := s.Store.GetProjectByID(r.Context(), id)
+			if e == nil && p.OwnerID != ownerID {
+				p.ReadOnly = true
+				projects = append(projects, p)
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"projects": projects})
 	case http.MethodPost:
 		var input struct {
@@ -102,7 +119,7 @@ func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "INVALID_JSON", err.Error())
 			return
 		}
-		if input.Name == "" || input.RepositoryID == 0 || input.RepositoryFullName == "" {
+		if strings.HasPrefix(input.Branch, previewPrefix) || input.Name == "" || input.RepositoryID == 0 || input.RepositoryFullName == "" {
 			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "name, repository_id, and repository_full_name are required")
 			return
 		}
@@ -150,6 +167,9 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := parts[0]
+	if r.Method == http.MethodGet {
+		ownerID = s.readScope(r.Context(), ownerID, projectID)
+	}
 	if len(parts) == 1 && (r.Method == "PATCH" || r.Method == "DELETE") {
 		p, err := s.Store.GetProject(r.Context(), ownerID, projectID)
 		if err != nil {
@@ -167,6 +187,10 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 			}
 			if decodeJSON(r, &in) != nil {
 				writeError(w, 400, "INVALID_JSON", "invalid settings")
+				return
+			}
+			if strings.HasPrefix(p.Branch, previewPrefix) || (in.Branch != nil && strings.HasPrefix(*in.Branch, previewPrefix)) {
+				writeError(w, 409, "PREVIEW_SETTINGS", "Preview settings are managed by the parent project")
 				return
 			}
 			if in.Name != nil {
@@ -207,6 +231,10 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotImplemented, "OAUTH_NOT_CONFIGURED", "GitHub OAuth is not configured")
 			return
 		}
+		if strings.HasPrefix(project.Branch, previewPrefix) {
+			writeError(w, 409, "PREVIEW_SETTINGS", "Preview webhooks are managed by the parent project")
+			return
+		}
 		callback := strings.TrimRight(s.WebhookBaseURL, "/") + "/" + project.Slug
 		if err := s.Auth.RegisterWebhook(r.Context(), r, project.RepositoryFullName, callback, project.WebhookSecret); err != nil {
 			writeError(w, http.StatusBadGateway, "WEBHOOK_REGISTRATION_FAILED", "could not register GitHub webhook")
@@ -225,6 +253,7 @@ func (s *Server) projectRoutes(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", err.Error())
 			return
 		}
+		project.ReadOnly = ownerID != s.currentOwner(r)
 		writeJSON(w, http.StatusOK, project)
 		return
 	}
@@ -328,6 +357,11 @@ func (s *Server) deploymentRoutes(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
 		return
+	}
+	if len(s.Viewers[ownerID]) > 0 {
+		if d, e := s.Store.GetDeploymentByID(r.Context(), deploymentID); e == nil {
+			ownerID = s.readScope(r.Context(), ownerID, d.ProjectID)
+		}
 	}
 	deployment, err := s.Store.GetDeployment(r.Context(), ownerID, deploymentID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -464,7 +498,11 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "INVALID_WEBHOOK_SIGNATURE", "webhook signature is invalid")
 		return
 	}
-	if r.Header.Get("X-GitHub-Event") != "push" {
+	if r.Header.Get("X-GitHub-Event") == "pull_request" && s.PreviewProjects[project.ID] && !project.Deleting && !strings.HasPrefix(project.Branch, previewPrefix) {
+		s.preview(w, r, project, body)
+		return
+	}
+	if r.Header.Get("X-GitHub-Event") != "push" || strings.HasPrefix(project.Branch, previewPrefix) {
 		writeJSON(w, http.StatusAccepted, map[string]any{"accepted": false, "reason": "event ignored"})
 		return
 	}
@@ -500,9 +538,8 @@ func (s *Server) githubWebhook(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) currentOwner(r *http.Request) string {
 	if s.Auth != nil {
-		if session, ok := s.Auth.SessionFromRequest(r); ok {
-			return session.UserID
-		}
+		id, _ := r.Context().Value(principalKey{}).(string)
+		return id
 	}
 	return s.OwnerID
 }

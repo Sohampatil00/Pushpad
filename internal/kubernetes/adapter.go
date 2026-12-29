@@ -355,7 +355,7 @@ spec:
     - name: http
       port: %d
       targetPort: http
-	`, spec.Name, spec.Namespace, spec.Name, spec.ProjectID, spec.DeploymentID, spec.Name, spec.Name, spec.ProjectID, spec.DeploymentID, spec.Image, spec.ContainerPort, spec.CPURequest, spec.MemoryRequest, spec.CPULimit, spec.MemoryLimit, spec.HealthPath, spec.Name, spec.Namespace, spec.ProjectID, spec.DeploymentID, spec.Name, spec.ContainerPort)
+`, spec.Name, spec.Namespace, spec.Name, spec.ProjectID, spec.DeploymentID, spec.Name, spec.Name, spec.ProjectID, spec.DeploymentID, spec.Image, spec.ContainerPort, spec.CPURequest, spec.MemoryRequest, spec.CPULimit, spec.MemoryLimit, spec.HealthPath, spec.Name, spec.Namespace, spec.ProjectID, spec.DeploymentID, spec.Name, spec.ContainerPort)
 	if spec.ImagePullSecretName != "" {
 		if err := validateName(spec.ImagePullSecretName, "image pull secret name"); err != nil {
 			return "", err

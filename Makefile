@@ -19,3 +19,13 @@ compose-up:
 
 compose-down:
 	docker compose down
+
+.PHONY: browser-test cluster-test tls-test
+browser-test:
+	go test -count=1 -tags=browser -run TestDashboardBrowser ./integration
+
+cluster-test:
+	go test -count=1 -tags=cluster -run TestClusterAdmission ./integration
+
+tls-test:
+	sh integration/tls.sh

@@ -54,3 +54,5 @@ This is **not** a production multi-tenant sandbox. Docker workers have powerful 
 ## Documentation
 
 [Architecture](docs/architecture.md) · [Product requirements](docs/prd.md) · [Database](docs/database.md) · [API](docs/api.md) · [Testing](docs/testing.md) · [Security](docs/security.md) · [Deployment](docs/deployment.md) · [Roadmap](docs/roadmap.md)
+
+See [optional release controls](docs/operations.md#optional-release-controls) for pull request previews, read-only sharing, custom domains and Docker image scanning. The [release checks](docs/testing.md#release-verification) cover Chromium, backup recovery, TLS routing, cluster admission and API latency.

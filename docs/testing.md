@@ -85,3 +85,11 @@ make integration-test
 ```
 
 The tagged suite requires a reachable Docker engine. Missing Docker or denied socket access fails the run. Run `docker info` in the same terminal to diagnose access. Use `make test` for Docker-free checks. GitHub Actions runs the same integration target on Linux.
+
+## Release verification
+
+- `go test -count=1 -v -run TestProjectListBurst ./integration` exercises 100 loopback requests with 10 clients and 20 in-memory projects. All responses must succeed and p95 must stay under 500 ms. Measure PostgreSQL and external latency separately.
+- Install `npm install --no-save --package-lock=false playwright@1.56.1`, run `./node_modules/.bin/playwright install chromium`, then `make browser-test`. The test starts its own temporary Go API and uses a real browser. It covers form validation, project creation, editing, queueing, cancellation, reload and pending deletion.
+- `make integration-test` requires a working Docker engine. PostgreSQL recovery executes the backup script once, restores into an empty database and checks the active deployment, decrypted environment and runtime logs.
+- `make tls-test` requires Linux Docker, curl and OpenSSL. It exercises Nginx and Caddy with a temporary CA, alias, authenticated dashboard and webhook exception.
+- `make cluster-test` uses the current kubectl context for server-side dry runs of a build Job, Deployment, Service and Ingress. CI uses a disposable kind cluster. Registry access, image execution and live ingress still need an actual deployment.

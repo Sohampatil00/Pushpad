@@ -181,3 +181,9 @@ Clients pass `?after=41` when reconnecting. The server sends `deployment_status`
 - Every response includes `X-Request-ID`.
 - Dates are ISO-8601 UTC strings.
 - Validation failures use `400 VALIDATION_ERROR`.
+
+## Shared projects and previews
+
+Shared entries returned by GET /api/v1/projects and GET /api/v1/projects/{id} include `read_only: true`. Viewer permissions apply only to GET requests, including the deployment log stream. Mutations keep the authenticated actor's original ownership scope. The reserved branch marker `preview:<parent UUID>:<PR number>` cannot be set via project creation or settings. Preview settings and hook registration return 409.
+
+POST /webhooks/github/{slug} also handles signed pull_request events for configured parents. Required fields include action, number, repository.id, pull_request.author_association, base.repo.id, base.ref, head.repo.id and the head SHA for builds. Opened, reopened and synchronize return 202 with accepted, deployment_id and domain. Closed returns 202 with removal_pending when cleanup is queued. Ignored events and duplicates return 202 with accepted false. Invalid signatures return 401, malformed inputs return 400 and conflicting identities or busy previews return 409. See [operations](operations.md#optional-release-controls).

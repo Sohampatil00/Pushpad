@@ -53,3 +53,33 @@ jobs:
           cache: true
       - name: Run Docker-backed integration tests
         run: make integration-test
+      - name: Verify Caddy TLS, authentication and alias routing
+        run: make tls-test
+
+  dashboard:
+    runs-on: ubuntu-latest
+    needs: test
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: ./node_modules/.bin/playwright install --with-deps chromium
+      - run: go test -count=1 -tags=browser -run TestDashboardBrowser ./integration
+
+  admission:
+    runs-on: ubuntu-latest
+    needs: test
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: helm/kind-action@v1
+      - run: go test -count=1 -tags=cluster -run TestClusterAdmission ./integration

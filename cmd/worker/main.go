@@ -50,6 +50,7 @@ func main() {
 	} else {
 		service.Health = &health.Checker{Host: cfg.RuntimeHost}
 		docker := service.Runtime.(*runner.Docker)
+		docker.ScanImages = cfg.ImageScan == "trivy"
 		docker.Builder = os.Getenv("BUILDX_BUILDER")
 		docker.Network, docker.Host = cfg.DockerNetwork, cfg.RuntimeHost
 		tokens := auth.NewWithEncryptionKeys(nil, repository, cfg.EncryptionKey, cfg.PreviousEncryptionKey)

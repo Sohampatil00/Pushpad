@@ -188,17 +188,25 @@ func (s *PostgresStore) CreateDeployment(ctx context.Context, ownerID, projectID
 	if !commitPattern.MatchString(commitSHA) {
 		return Deployment{}, errors.New("commit_sha must be a 40-character lowercase SHA")
 	}
-	project, err := s.GetProject(ctx, ownerID, projectID)
-	if err != nil {
-		return Deployment{}, err
-	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Deployment{}, err
 	}
 	defer tx.Rollback()
+	// Serialize scheduling against SaveSettings marking the project for deletion.
+	var deleting bool
+	err = tx.QueryRowContext(ctx, "SELECT deleting FROM projects WHERE id=$1 AND owner_id=$2 FOR UPDATE", projectID, ownerID).Scan(&deleting)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Deployment{}, ErrNotFound
+	}
+	if err != nil {
+		return Deployment{}, err
+	}
+	if deleting {
+		return Deployment{}, ErrConflict
+	}
 	var deployment Deployment
-	err = tx.QueryRowContext(ctx, `INSERT INTO deployments (project_id,commit_sha,source_event_id,status) VALUES ($1,$2,$3,'queued') RETURNING id,project_id,commit_sha,source_event_id,status,created_at`, project.ID, commitSHA, sourceEventID).Scan(&deployment.ID, &deployment.ProjectID, &deployment.CommitSHA, &deployment.SourceEventID, &deployment.Status, &deployment.CreatedAt)
+	err = tx.QueryRowContext(ctx, `INSERT INTO deployments (project_id,commit_sha,source_event_id,status) VALUES ($1,$2,$3,'queued') RETURNING id,project_id,commit_sha,source_event_id,status,created_at`, projectID, commitSHA, sourceEventID).Scan(&deployment.ID, &deployment.ProjectID, &deployment.CommitSHA, &deployment.SourceEventID, &deployment.Status, &deployment.CreatedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {

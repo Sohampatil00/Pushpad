@@ -3,6 +3,7 @@ package store
 import "time"
 
 type Project struct {
+	ReadOnly           bool      `json:"read_only,omitempty"`
 	Environment        []byte    `json:"-"`
 	Deleting           bool      `json:"deleting,omitempty"`
 	ID                 string    `json:"id"`

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -42,11 +43,30 @@ func main() {
 		os.Exit(1)
 	}
 
+	previews := map[string]bool{}
+	for _, projectID := range strings.Split(os.Getenv("PREVIEW_PROJECTS"), ",") {
+		if projectID = strings.TrimSpace(projectID); projectID != "" {
+			previews[projectID] = true
+		}
+	}
 	var authService *auth.Service
 	if cfg.GitHubClientID != "" && cfg.GitHubClientSecret != "" {
-		authService = auth.NewWithEncryptionKeys(github.NewHTTPClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.GitHubCallbackURL), repository, cfg.EncryptionKey, cfg.PreviousEncryptionKey)
+		client := github.NewHTTPClient(cfg.GitHubClientID, cfg.GitHubClientSecret, cfg.GitHubCallbackURL)
+		client.PreviewEvents = len(previews) > 0
+		authService = auth.NewWithEncryptionKeys(client, repository, cfg.EncryptionKey, cfg.PreviousEncryptionKey)
 	}
-	server := &http.Server{Addr: cfg.HTTPAddr, Handler: (&httpapi.Server{Vault: auth.NewWithEncryptionKeys(nil, repository, cfg.EncryptionKey, cfg.PreviousEncryptionKey), Store: repository, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain, Logger: logger, Auth: authService, WebhookBaseURL: cfg.GitHubWebhookBaseURL, SecureCookies: cfg.SecureCookies}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	viewers, err := httpapi.ParseViewers(os.Getenv("PROJECT_VIEWERS"))
+	if err != nil || (len(viewers) > 0 && authService == nil) {
+		logger.Error("PROJECT_VIEWERS requires OAuth and project_uuid:user_uuid pairs")
+		os.Exit(1)
+	}
+	handler := (&httpapi.Server{
+		Viewers: viewers, PreviewProjects: previews,
+		Vault: auth.NewWithEncryptionKeys(nil, repository, cfg.EncryptionKey, cfg.PreviousEncryptionKey),
+		Store: repository, OwnerID: cfg.LocalUserID, BaseDomain: cfg.BaseDomain,
+		Logger: logger, Auth: authService, WebhookBaseURL: cfg.GitHubWebhookBaseURL, SecureCookies: cfg.SecureCookies,
+	}).Handler()
+	server := &http.Server{Addr: cfg.HTTPAddr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		logger.Info("api listening", "addr", cfg.HTTPAddr)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
