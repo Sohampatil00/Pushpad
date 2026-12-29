@@ -30,7 +30,7 @@ origin=$(docker run -d --rm -p 127.0.0.1::443 -v "$tmp/origin.conf:/etc/nginx/co
 port=$(docker port "$origin" 443/tcp | cut -d: -f2)
 image=caddy:2.10-alpine
 pass=$(openssl rand -hex 16)
-hash=$(printf '%s' "$pass" | docker run --rm -i "$image" caddy hash-password)
+hash=$(printf '%s\n' "$pass" | docker run --rm -i "$image" caddy hash-password)
 proxy=$(docker run -d --network "container:$origin" -v "$tmp:/etc/caddy:ro" \
   -e DASHBOARD_DOMAIN=panel.test -e APPLICATION_DOMAINS=demo.test \
   -e ADMIN_USER=admin -e ADMIN_HASH="$hash" "$image")
